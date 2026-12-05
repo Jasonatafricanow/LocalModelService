@@ -9,20 +9,14 @@ finished omnichannel customer-service platform.
 
 ## What is implemented
 
-```text
-client / business adapter
-        |
-        v
-authenticated FastAPI surface
-        |
-        +--> OpenAI-compatible chat / streaming
-        +--> native chat / tools
-        |
-        v
-session ownership + agent/tool layer
-        |
-        v
-Ollama
+```mermaid
+flowchart TB
+  C["client / business adapter<br/>(WhatsApp, installer USB, apps)"] --> A["authenticated FastAPI surface<br/>bearer token, loopback by default"]
+  A --> O["OpenAI-compatible<br/>chat / streaming"]
+  A --> N["native chat / tools"]
+  O --> S["session ownership +<br/>agent / tool layer"]
+  N --> S
+  S --> OL[("Ollama")]
 ```
 
 Current code includes:

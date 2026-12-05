@@ -26,6 +26,8 @@ need to couple directly to a specific local model process.
 The current repository is best read as an infrastructure project, not as a claim of a
 finished omnichannel customer-service platform.
 
+One-page architecture map (module dependencies, interface contracts, pitfalls already hit): [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## What is implemented
 
 ```mermaid

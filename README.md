@@ -1,4 +1,23 @@
-# LocalModelService / OpenClaw-CS
+# LocalModelService (OpenClaw-CS)
+
+[![CI](https://github.com/Jasonatafricanow/LocalModelService/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jasonatafricanow/LocalModelService/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python](https://img.shields.io/badge/python-%E2%89%A53.10-3776AB?logo=python&logoColor=white)
+![Backend](https://img.shields.io/badge/backend-Ollama-555)
+
+**A local-first, OpenAI-compatible service in front of Ollama, so apps talk to one stable API instead of a model process.**
+
+- **Drop-in API surface.** `/v1/chat/completions` with streaming and model discovery, plus native chat and tool endpoints.
+- **Fails closed.** Bearer auth on private API and tool surfaces, sessions partitioned by owner, loopback bind by default; a public bind without auth refuses to start.
+- **Pluggable business adapters.** Tools and adapters (e.g. WhatsApp, installer USB) live under `modules/` without touching the model boundary.
+
+```bash
+python -m pip install -e .
+cp config/agent_llm_config.example.json config/agent_llm_config.json
+python src/main.py
+```
+
+---
 
 LocalModelService is a local-first FastAPI service around Ollama. It exposes an
 OpenAI-compatible model boundary plus native chat/tool endpoints so applications do not

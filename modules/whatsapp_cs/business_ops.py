@@ -27,9 +27,7 @@ logger = logging.getLogger(__name__)
 # (Portuguese, matches the CS persona). Keep the flow alive, never crash.
 _BUSY_MSG = "Estou verificando no sistema, um momento por favor…"
 
-# ---------------------------------------------------------------------------
 # In-memory mock data (used only when the REST backend is disabled)
-# ---------------------------------------------------------------------------
 MOCK_STOCK: dict[str, dict] = {
     "X200": {"in_stock": True, "quantity": 15, "price": 2999.00},
     "X200 PRO": {"in_stock": True, "quantity": 8, "price": 4599.00},
@@ -43,10 +41,7 @@ MOCK_ORDERS: dict[str, dict] = {}
 _next_order_id: int = 10000
 
 
-# ---------------------------------------------------------------------------
-# Field-mapping adapters  ——  >>> ADJUST TO YOUR API's JSON <<<
-# These are the ONLY places that know your API's field names.
-# ---------------------------------------------------------------------------
+# Field-mapping adapters — the ONLY places coupled to external store API JSON names.
 def _pick(d: Any, *keys, default=None):
     if isinstance(d, dict):
         for k in keys:
@@ -126,9 +121,6 @@ def _map_products(raw: Any) -> list[str]:
     return codes
 
 
-# ---------------------------------------------------------------------------
-# Public API  ——  STABLE contracts (handler.py depends on these)
-# ---------------------------------------------------------------------------
 def get_known_products() -> list[str]:
     """Return all known product identifiers (for intent/product matching)."""
     if store_api.is_enabled():
@@ -152,7 +144,6 @@ def check_stock(product_model: str) -> dict:
             return {"product": product_model, "found": False, "in_stock": False,
                     "quantity": 0, "price": None, "message": _BUSY_MSG}
 
-    # ---- mock fallback ----
     info = MOCK_STOCK.get(key)
     if info is None:
         return {"product": product_model, "found": False, "in_stock": False,

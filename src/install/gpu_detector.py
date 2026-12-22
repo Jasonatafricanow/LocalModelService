@@ -8,21 +8,23 @@ import re
 import subprocess
 from typing import Optional
 
+from .models import TIER_SPECS
+
 logger = logging.getLogger(__name__)
 
-# Known GPU profiles and their recommended models (see CLAUDE_TASK.md).
-# Each profile carries a chat model plus a *separate* vision model.
+
+def _profile_from_tier(vram_gb: int, tier: str) -> dict:
+    spec = TIER_SPECS[tier]
+    return {
+        "vram_gb": vram_gb,
+        "recommended_model": spec.chat,
+        "recommended_vision_model": spec.vision,
+    }
+
+
 GPU_PROFILES = {
-    "rtx 4060": {
-        "vram_gb": 8,
-        "recommended_model": "qwen2.5:7b",
-        "recommended_vision_model": "qwen2.5vl:7b",
-    },
-    "rx 9070 xt": {
-        "vram_gb": 16,
-        "recommended_model": "qwen2.5:14b",
-        "recommended_vision_model": "qwen2.5vl:7b",
-    },
+    "rtx 4060": _profile_from_tier(8, "nvidia_8gb"),
+    "rx 9070 xt": _profile_from_tier(16, "amd_16gb"),
 }
 
 # VRAM assumed for an unknown card of each vendor when the actual amount
@@ -34,14 +36,18 @@ _DEFAULT_AMD_VRAM_GB = 16
 def _recommend_by_vram(vram_gb: float) -> tuple[str, Optional[str]]:
     """Map available VRAM to a ``(chat_model, vision_model)`` recommendation."""
     if vram_gb >= 24:
-        return "qwen2.5:32b", "qwen2.5vl:7b"
+        spec = TIER_SPECS["high"]
+        return spec.chat, spec.vision
     if vram_gb >= 14:
-        return "qwen2.5:14b", "qwen2.5vl:7b"
+        spec = TIER_SPECS["nvidia_16gb"]
+        return spec.chat, spec.vision
     if vram_gb >= 8:
-        return "qwen2.5:7b", "qwen2.5vl:7b"
+        spec = TIER_SPECS["nvidia_8gb"]
+        return spec.chat, spec.vision
     if vram_gb >= 6:
         return "qwen2.5:3b", "qwen2.5vl:3b"
-    return "qwen2.5:3b", None
+    spec = TIER_SPECS["cpu"]
+    return spec.chat, spec.vision
 
 
 def _parse_vram_mib(value: str) -> float:
@@ -57,11 +63,6 @@ def detect_gpu() -> dict:
 
     Tries ``nvidia-smi`` first, then AMD detection (``rocminfo`` /
     ``lspci``), and falls back to CPU-only mode.
-
-    Returns:
-        dict with keys ``type`` (``"nvidia"`` | ``"amd"`` | ``"cpu"``),
-        ``name``, ``vram_gb``, ``recommended_model``,
-        ``recommended_vision_model`` (| None for CPU).
     """
     nvidia = _detect_nvidia()
     if nvidia is not None:
@@ -71,19 +72,16 @@ def detect_gpu() -> dict:
     if amd is not None:
         return amd
 
-    logger.info("No supported GPU detected, falling back to CPU mode")
+    logger.debug("No supported GPU detected, falling back to CPU mode")
+    cpu_spec = TIER_SPECS["cpu"]
     return {
         "type": "cpu",
         "name": "CPU",
         "vram_gb": 0,
-        "recommended_model": "qwen2.5:3b",
-        "recommended_vision_model": None,
+        "recommended_model": cpu_spec.chat,
+        "recommended_vision_model": cpu_spec.vision,
     }
 
-
-# ---------------------------------------------------------------------------
-# NVIDIA detection
-# ---------------------------------------------------------------------------
 
 def _detect_nvidia() -> Optional[dict]:
     """Detect NVIDIA GPU via ``nvidia-smi`` (queries name and total VRAM)."""
@@ -103,17 +101,16 @@ def _detect_nvidia() -> Optional[dict]:
         gpu_name = parts[0]
         vram_gb = _parse_vram_mib(parts[1]) if len(parts) > 1 else 0.0
         gpu_name_lower = gpu_name.lower()
-        logger.info("NVIDIA GPU detected: %s (%.0f GB VRAM)", gpu_name, vram_gb)
+        logger.debug("NVIDIA GPU detected: %s (%.0f GB VRAM)", gpu_name, vram_gb)
 
         for key, profile in GPU_PROFILES.items():
             if key in gpu_name_lower:
                 return {"type": "nvidia", "name": gpu_name, **profile}
 
-        # Unknown NVIDIA card — recommend based on the detected VRAM.
         if vram_gb <= 0:
             vram_gb = _DEFAULT_NVIDIA_VRAM_GB
         chat, vision = _recommend_by_vram(vram_gb)
-        logger.info("Unknown NVIDIA GPU '%s' — recommending %s", gpu_name, chat)
+        logger.debug("Unknown NVIDIA GPU '%s' — recommending %s", gpu_name, chat)
         return {
             "type": "nvidia",
             "name": gpu_name,
@@ -127,10 +124,6 @@ def _detect_nvidia() -> Optional[dict]:
         return None
 
 
-# ---------------------------------------------------------------------------
-# AMD detection
-# ---------------------------------------------------------------------------
-
 def _detect_amd() -> Optional[dict]:
     """Detect AMD GPU via ``rocminfo`` or ``lspci``."""
     gpu_name = _detect_amd_rocminfo()
@@ -141,7 +134,7 @@ def _detect_amd() -> Optional[dict]:
         return None
 
     gpu_name_lower = gpu_name.lower()
-    logger.info("AMD GPU detected: %s", gpu_name)
+    logger.debug("AMD GPU detected: %s", gpu_name)
 
     for key, profile in GPU_PROFILES.items():
         if key in gpu_name_lower:
@@ -151,10 +144,9 @@ def _detect_amd() -> Optional[dict]:
                 **profile,
             }
 
-    # Unknown AMD card — recommend based on VRAM (queried or assumed).
     vram_gb = _detect_amd_vram_gb() or _DEFAULT_AMD_VRAM_GB
     chat, vision = _recommend_by_vram(vram_gb)
-    logger.info("Unknown AMD GPU '%s' — recommending %s", gpu_name, chat)
+    logger.debug("Unknown AMD GPU '%s' — recommending %s", gpu_name, chat)
     return {
         "type": "amd",
         "name": gpu_name,
@@ -173,7 +165,6 @@ def _detect_amd_vram_gb() -> float:
         )
         if result.returncode != 0:
             return 0.0
-        # Look for a byte/MiB total in the output and convert to GB.
         for line in result.stdout.splitlines():
             lower = line.lower()
             if "total" in lower and ("vram" in lower or "memory" in lower):
@@ -210,7 +201,6 @@ def _detect_amd_rocminfo() -> Optional[str]:
                 return "RX 9070 XT"
             if "radeon" in lower and "xt" in lower:
                 return line.strip()
-            # Match "gfxXXXX" agent names
             if "gfx" in lower and "name" in lower:
                 parts = line.split(":", 1)
                 if len(parts) > 1:
@@ -237,7 +227,6 @@ def _detect_amd_lspci() -> Optional[str]:
             if ("amd" in lower or "radeon" in lower) and (
                 "vga" in lower or "display" in lower or "gfx" in lower
             ):
-                # Extract the device name after the PCI slot
                 parts = line.split(":", 2)
                 return parts[-1].strip() if len(parts) > 1 else line.strip()
         return None

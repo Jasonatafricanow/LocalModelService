@@ -8,7 +8,6 @@ Orchestrates the full message processing pipeline:
   4. Response generation (template fill or LLM fallback)
   5. Message dispatch via :class:`whatsapp_bridge.WhatsAppBridge`
 """
-import json
 import logging
 import os
 import re
@@ -35,23 +34,16 @@ _obsidian_vault = os.getenv(
 )
 if os.path.isdir(os.path.join(_obsidian_vault, "话术库")):
     k_base_dir = _obsidian_vault
-    logger.info("Using Obsidian vault as knowledge base: %s", _obsidian_vault)
+    logger.debug("Using Obsidian vault as knowledge base: %s", _obsidian_vault)
 else:
     k_base_dir = _k_base_dir
-    logger.info("Using local knowledge directory: %s", k_base_dir)
+    logger.debug("Using local knowledge directory: %s", k_base_dir)
 knowledge_base.load_knowledge(k_base_dir)
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _TEMPLATE_DIR = os.path.join(_HERE, "templates")
 
-# Multi-language template manager (shared i18n module)
 _lang = LangManager(template_dir=_TEMPLATE_DIR, default_lang="pt")
-
-# Per-sender language detection with 3-message window + locking
 _session = LangSession(_lang, default_lang="pt", window_size=3)
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -76,7 +68,7 @@ def _resolve_models() -> tuple[str, str]:
 
     if not chat or not vision:
         gpu = gpu_detector.detect_gpu()
-        logger.info(
+        logger.debug(
             "GPU detected: %s (%s, %s GB VRAM)",
             gpu["name"], gpu["type"], gpu["vram_gb"],
         )
@@ -87,7 +79,7 @@ def _resolve_models() -> tuple[str, str]:
             # (only useful when the chat model is itself multimodal).
             vision = gpu.get("recommended_vision_model") or chat
 
-    logger.info("WhatsApp module — chat model: %s | vision model: %s", chat, vision)
+    logger.debug("WhatsApp module — chat model: %s | vision model: %s", chat, vision)
     return chat, vision
 
 
@@ -96,10 +88,6 @@ LLM_MODEL, VISION_MODEL = _resolve_models()
 # These intents are handled with template responses + optional business ops.
 # All other intents fall back to the LLM for response generation.
 HIGH_FREQUENCY_INTENTS = {"greeting", "goodbye", "stock_check", "order_status"}
-
-# ---------------------------------------------------------------------------
-# LLM fallback
-# ---------------------------------------------------------------------------
 
 _FALLBACK_SYSTEM_PROMPT = (
     "You are a helpful customer service assistant for LojaTech, "
@@ -177,10 +165,6 @@ def _llm_fallback(
         return _lang.t("error", lang, default="Sorry, an error occurred.")
 
 
-# ---------------------------------------------------------------------------
-# Product / order extraction helpers
-# ---------------------------------------------------------------------------
-
 def _find_product_in_text(text: str) -> Optional[str]:
     """Scan *text* for a known product model identifier."""
     known = business_ops.get_known_products()
@@ -198,10 +182,6 @@ def _find_order_id(text: str) -> Optional[str]:
     match = re.search(r"#?(\d{4,})", text)
     return match.group(1) if match else None
 
-
-# ---------------------------------------------------------------------------
-# Public entry point
-# ---------------------------------------------------------------------------
 
 def handle_message(
     bridge: WhatsAppBridge,
@@ -225,15 +205,13 @@ def handle_message(
     Returns:
         The reply text that was dispatched.
     """
-    # Resolve language from session state (detection + locking)
     lang, locked = _session.advance(sender, message_text or "")
 
     reply: Optional[str] = None
 
-    # ---- Step 1: Vision analysis (image messages) -------------------------
     vision_info: Optional[dict] = None
     if image_data:
-        logger.info("Analyzing image from %s (%d bytes)", sender, len(image_data))
+        logger.debug("Analyzing image from %s (%d bytes)", sender, len(image_data))
         vision_info = vision.analyze_image(image_data, OLLAMA_BASE_URL, VISION_MODEL)
 
         if vision_info and vision_info.get("product_model"):
@@ -245,12 +223,9 @@ def handle_message(
         else:
             logger.warning("Vision analysis returned no product info")
 
-    # ---- Step 2: Intent classification -----------------------------------
     text_for_classification = message_text or ""
     intent = intents.classify_intent(text_for_classification, OLLAMA_BASE_URL, LLM_MODEL)
-    logger.info("Intent for %s: '%s'", sender, intent)
-
-    # ---- Step 3: Generate response ----------------------------------------
+    logger.debug("Intent for %s: '%s'", sender, intent)
 
     if intent == "greeting":
         reply = _lang.t("greeting", lang, default="Hello!")
@@ -315,10 +290,9 @@ def handle_message(
             locked=locked,
         )
 
-    # ---- Step 4: Send reply -----------------------------------------------
     if not reply:
         reply = _lang.t("error", lang, default="Sorry, an error occurred.")
 
     bridge.send_message(sender, reply)
-    logger.info("Reply to %s: %.120s", sender, reply)
+    logger.debug("Reply to %s: %.120s", sender, reply)
     return reply

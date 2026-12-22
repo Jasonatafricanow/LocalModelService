@@ -105,8 +105,7 @@ python -m pip install -e ".[test]"
 python -m pytest tests/ -q
 ```
 
-The package manifest is `pyproject.toml`; `requirements.txt` is kept for the existing
-deployment scripts.
+The single package manifest is `pyproject.toml`.
 
 ## Run locally
 

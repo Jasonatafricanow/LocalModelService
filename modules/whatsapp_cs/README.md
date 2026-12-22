@@ -18,7 +18,7 @@ WhatsApp AI 客服模块，支持自动回复客户消息、意图识别、商�
 
 `ash
 python src/main.py
-pip install -r requirements.txt
+pip install -e .
 `
 
 ## 目录结构

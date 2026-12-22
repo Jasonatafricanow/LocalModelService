@@ -1,16 +1,5 @@
-"""Tests for src/install — environment detection, GPU detection, VRAM calc.
-
-Run with::
-
-    python -m pytest tests/test_install.py -v
-"""
+"""Tests for src/install — environment detection, GPU detection, VRAM calc."""
 from pathlib import Path
-
-# Ensure project root is importable
-_root = Path(__file__).resolve().parent.parent
-import sys
-if str(_root) not in sys.path:
-    sys.path.insert(0, str(_root))
 
 from src.install import detect
 from src.install import gpu_detector
@@ -148,6 +137,7 @@ class TestModelRecommendations:
         assert rec["tier"] == "nvidia_8gb"
         assert rec["chat"] == "qwen2.5:7b"
         assert rec["vision"] == "qwen2.5vl:7b"
+        assert "7B" in rec["note"] and "3B" not in rec["note"]
 
     def test_recommendation_16gb_nvidia(self):
         info = {"type": "nvidia", "name": "RTX 4070", "vram_gb": 16,
@@ -315,6 +305,12 @@ class TestWriteConfig:
         validate_bind_security(cfg["server"]["host"])
         assert cfg["server"]["host"] == "127.0.0.1"
 
+    def test_quant_tagged_and_empty_model_spec_lookup(self):
+        assert models_mod._find_model_spec("") is None
+        assert models_mod._find_model_vram("qwen2.5vl:7b-q4_K_M") == models_mod.MODEL_VRAM_GB["qwen2.5vl:7b"]
+        assert models_mod._find_kv_cache_gb_per_1k("qwen2.5:14b-q4_K_M") == models_mod.KV_CACHE_PER_1K_TOKENS_GB["qwen2.5:14b"]
+        assert models_mod._find_kv_cache_gb_per_1k("qwen2.5:7b-q4_K_M") == models_mod.KV_CACHE_PER_1K_TOKENS_GB["qwen2.5:7b"]
+
 
 class TestConsoleEntrypoints:
     def test_pyproject_console_scripts_resolve_packaged_callables(self):
@@ -322,7 +318,7 @@ class TestConsoleEntrypoints:
         import importlib
         import re
 
-        pyproject = (_root / "pyproject.toml").read_text(encoding="utf-8")
+        pyproject = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
         section = re.search(r"(?ms)^\[project\.scripts\]\s*\n(.*?)(?:^\[|\Z)", pyproject)
         assert section is not None
         scripts = dict(re.findall(r'(?m)^([A-Za-z0-9_.-]+)\s*=\s*"([^"]+)"', section.group(1)))

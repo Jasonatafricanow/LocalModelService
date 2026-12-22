@@ -82,9 +82,9 @@ wait_net || true
 echo "[firstboot] creating virtualenv at $VENV"
 python3 -m venv "$VENV" || { echo "[firstboot] ERROR: venv creation failed"; }
 "$VENV/bin/pip" install --upgrade pip || true
-if [ -f "$APP/requirements.txt" ]; then
+if [ -f "$APP/pyproject.toml" ]; then
     echo "[firstboot] installing Python dependencies into venv"
-    "$VENV/bin/pip" install -r "$APP/requirements.txt" || echo "[firstboot] WARN: some deps failed to install"
+    "$VENV/bin/pip" install -e "$APP" || echo "[firstboot] WARN: some deps failed to install"
 fi
 
 echo "[firstboot] running OpenClaw installer (Ollama + models + config)"

@@ -1,185 +1,72 @@
-"""Tests for src/i18n — language detection, switch detection, session locking.
+"""Tests for src/i18n — language detection, switch detection, session locking."""
+import pytest
 
-Run with::
-
-    cd LocalModelService
-    pip install pytest       # if not already installed
-    python -m pytest tests/test_i18n.py -v
-"""
 from src.i18n import LangManager, LangSession
 
-# ---------------------------------------------------------------------------
-# A manager instance that never touches disk (no template calls in tests).
-# ---------------------------------------------------------------------------
 _manager = LangManager(template_dir="/tmp/_i18n_test_void", default_lang="en")
 
 
-# ===================================================================
-# detect_language
-# ===================================================================
-
-
 class TestDetectLanguage:
-    def test_portuguese_greeting(self):
-        assert _manager.detect_language("Olá, bom dia!") == "pt"
-
-    def test_portuguese_full_message(self):
-        msg = "Olá, gostaria de saber o status do meu pedido #12345"
-        assert _manager.detect_language(msg) == "pt"
-
-    def test_portuguese_por_favor(self):
-        assert _manager.detect_language("Por favor, me ajude com isso") == "pt"
-
-    def test_portuguese_obrigado(self):
-        assert _manager.detect_language("Muito obrigado pela ajuda") == "pt"
-
-    def test_english_greeting(self):
-        assert _manager.detect_language("Hello, how are you?") == "en"
-
-    def test_english_full_message(self):
-        msg = "Hi, I'd like to check the status of my order please"
-        assert _manager.detect_language(msg) == "en"
-
-    def test_english_thanks(self):
-        assert _manager.detect_language("Thank you very much for your help") == "en"
-
-    def test_english_shopping(self):
-        msg = "I want to return a product I bought last week"
-        assert _manager.detect_language(msg) == "en"
-
-    def test_chinese_greeting(self):
-        assert _manager.detect_language("你好，请问有什么可以帮助的？") == "zh"
-
-    def test_chinese_order_query(self):
-        assert _manager.detect_language("我想查询我的订单状态") == "zh"
-
-    def test_japanese_greeting(self):
-        assert _manager.detect_language("こんにちは、お願いします") == "ja"
-
-    def test_japanese_order_query(self):
-        assert _manager.detect_language("注文の状況を確認したいです") == "ja"
-
-    def test_spanish_greeting(self):
-        assert _manager.detect_language("Hola, buenos días!") == "es"
-
-    def test_spanish_full_message(self):
-        msg = "Hola, quisiera saber el estado de mi pedido por favor"
-        assert _manager.detect_language(msg) == "es"
-
-    def test_spanish_gracias(self):
-        assert _manager.detect_language("Muchas gracias por su ayuda") == "es"
-
-    # --- Mixed / edge cases ---
-
-    def test_english_hello_does_not_fool_pt(self):
-        """'Hello' is in the English set but also a short common word;
-        message with Portuguese markers should still score pt higher."""
-        msg = "Olá, hello, tudo bem? obrigado"
-        assert _manager.detect_language(msg) == "pt"
-
-    def test_empty_text_returns_default(self):
-        assert _manager.detect_language("") == "en"
-
-    def test_whitespace_only_returns_default(self):
-        assert _manager.detect_language("   ") == "en"
-
-    def test_unknown_text_returns_default(self):
-        """Nonsense text with no known words should fall back to default."""
-        assert _manager.detect_language("xyzxyz klingon qwerty") == "en"
-
-    def test_short_ambiguous_olá(self):
-        """A single 'Olá' might be Portuguese or Spanish; Portuguese has
-        higher specificity so it should win."""
-        assert _manager.detect_language("Olá") == "pt"
-
-
-# ===================================================================
-# is_language_switch
-# ===================================================================
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("Olá, bom dia!", "pt"),
+            ("Olá, gostaria de saber o status do meu pedido #12345", "pt"),
+            ("Por favor, me ajude com isso", "pt"),
+            ("Muito obrigado pela ajuda", "pt"),
+            ("Hello, how are you?", "en"),
+            ("Hi, I'd like to check the status of my order please", "en"),
+            ("Thank you very much for your help", "en"),
+            ("I want to return a product I bought last week", "en"),
+            ("你好，请问有什么可以帮助的？", "zh"),
+            ("我想查询我的订单状态", "zh"),
+            ("こんにちは、お願いします", "ja"),
+            ("注文の状況を確認したいです", "ja"),
+            ("Hola, buenos días!", "es"),
+            ("Hola, quisiera saber el estado de mi pedido por favor", "es"),
+            ("Muchas gracias por su ayuda", "es"),
+            ("Olá, hello, tudo bem? obrigado", "pt"),
+            ("", "en"),
+            ("   ", "en"),
+            ("xyzxyz klingon qwerty", "en"),
+            ("Olá", "pt"),
+        ],
+    )
+    def test_detect_language(self, text: str, expected: str):
+        assert _manager.detect_language(text) == expected
 
 
 class TestLanguageSwitch:
-    # --- Positive: each language ---
-
-    def test_switch_to_pt_full(self):
-        assert _manager.is_language_switch("Fale português") == (True, "pt")
-
-    def test_switch_to_pt_infinitive(self):
-        assert _manager.is_language_switch("Falar em português") == (True, "pt")
-
-    def test_switch_to_pt_mudar(self):
-        assert _manager.is_language_switch("Mudar para português") == (True, "pt")
-
-    def test_switch_to_en_speak(self):
-        assert _manager.is_language_switch("Speak English") == (True, "en")
-
-    def test_switch_to_en_in(self):
-        assert _manager.is_language_switch("Please reply in English") == (True, "en")
-
-    def test_switch_to_en_switch(self):
-        assert _manager.is_language_switch("Switch to English please") == (True, "en")
-
-    def test_switch_to_en_can_you(self):
-        assert _manager.is_language_switch("Can you speak English?") == (True, "en")
-
-    def test_switch_to_zh_shuo(self):
-        assert _manager.is_language_switch("说中文") == (True, "zh")
-
-    def test_switch_to_zh_yong(self):
-        assert _manager.is_language_switch("请用中文回答") == (True, "zh")
-
-    def test_switch_to_ja(self):
-        assert _manager.is_language_switch("日本語で話してください") == (True, "ja")
-
-    def test_switch_to_ja_kana(self):
-        assert _manager.is_language_switch("にほんごでお願いします") == (True, "ja")
-
-    def test_switch_to_es_full(self):
-        assert _manager.is_language_switch("Habla español por favor") == (True, "es")
-
-    def test_switch_to_es_cambiar(self):
-        assert _manager.is_language_switch("Cambiar a español") == (True, "es")
-
-    def test_switch_to_es_en(self):
-        assert _manager.is_language_switch("Responda en español") == (True, "es")
-
-    # --- Case insensitivity ---
-
-    def test_switch_case_insensitive(self):
-        assert _manager.is_language_switch("FALE PORTUGUÊS") == (True, "pt")
-
-    def test_switch_mixed_case(self):
-        assert _manager.is_language_switch("Speak english") == (True, "en")
-
-    # --- Must NOT trigger on normal messages ---
-
-    def test_no_switch_pt_greeting(self):
-        """'português' alone in a non-switch context doesn't trigger."""
-        assert _manager.is_language_switch("Olá, tudo bem?") == (False, "")
-
-    def test_no_switch_en_greeting(self):
-        assert _manager.is_language_switch("Hello, how are you?") == (False, "")
-
-    def test_switch_english_in_question(self):
-        """An explicit request for English changes the session language."""
-        assert _manager.is_language_switch("Do you have this in English?") == (True, "en")
-
-    def test_no_switch_order_query(self):
-        assert _manager.is_language_switch("Quero saber meu pedido") == (False, "")
-
-    def test_no_switch_thanks(self):
-        assert _manager.is_language_switch("Obrigado") == (False, "")
-
-    def test_no_switch_empty(self):
-        assert _manager.is_language_switch("") == (False, "")
-
-    def test_no_switch_nonsense(self):
-        assert _manager.is_language_switch("asdf qwerty 12345") == (False, "")
-
-
-# ===================================================================
-# LangSession — language state machine
-# ===================================================================
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("Fale português", (True, "pt")),
+            ("Falar em português", (True, "pt")),
+            ("Mudar para português", (True, "pt")),
+            ("Speak English", (True, "en")),
+            ("Please reply in English", (True, "en")),
+            ("Switch to English please", (True, "en")),
+            ("Can you speak English?", (True, "en")),
+            ("说中文", (True, "zh")),
+            ("请用中文回答", (True, "zh")),
+            ("日本語で話してください", (True, "ja")),
+            ("にほんごでお願いします", (True, "ja")),
+            ("Habla español por favor", (True, "es")),
+            ("Cambiar a español", (True, "es")),
+            ("Responda en español", (True, "es")),
+            ("FALE PORTUGUÊS", (True, "pt")),
+            ("Speak english", (True, "en")),
+            ("Olá, tudo bem?", (False, "")),
+            ("Hello, how are you?", (False, "")),
+            ("Do you have this in English?", (True, "en")),
+            ("Quero saber meu pedido", (False, "")),
+            ("Obrigado", (False, "")),
+            ("", (False, "")),
+            ("asdf qwerty 12345", (False, "")),
+        ],
+    )
+    def test_is_language_switch(self, text: str, expected: tuple[bool, str]):
+        assert _manager.is_language_switch(text) == expected
 
 
 class TestLangSession:

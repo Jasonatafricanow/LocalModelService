@@ -18,27 +18,15 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Defaults
-# ---------------------------------------------------------------------------
-
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_KNOWLEDGE_DIR = os.path.join(_HERE, "knowledge")
 OLLAMA_BASE_URL = "http://localhost:11434"
 EMBED_MODEL = "nomic-embed-text"
 
-# ---------------------------------------------------------------------------
-# In-memory store
-# ---------------------------------------------------------------------------
-
 _documents: list[dict] = []          # {"id": str, "text": str, "source": str}
 _embeddings: list[list[float]] = []  # parallel to _documents
 _embed_available: bool = False
 
-
-# ---------------------------------------------------------------------------
-# Loading
-# ---------------------------------------------------------------------------
 
 def load_knowledge(source_dir: str = DEFAULT_KNOWLEDGE_DIR) -> int:
     """Load all knowledge documents from *source_dir*.
@@ -177,10 +165,6 @@ def _split_sections(content: str) -> list[tuple[str, str]]:
     return sections
 
 
-# ---------------------------------------------------------------------------
-# Embedding
-# ---------------------------------------------------------------------------
-
 def _check_embed_model() -> bool:
     """Check whether the Ollama embedding model is available."""
     try:
@@ -220,10 +204,6 @@ def _embed(text: str) -> list[float]:
     return result or []
 
 
-# ---------------------------------------------------------------------------
-# Similarity
-# ---------------------------------------------------------------------------
-
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
     """Compute cosine similarity between two equal-length vectors."""
     if not a or not b:
@@ -247,10 +227,6 @@ def _keyword_score(query: str, text: str) -> int:
     words = query_lower.split()
     return sum(1 for w in words if w in text_lower)
 
-
-# ---------------------------------------------------------------------------
-# Retrieval
-# ---------------------------------------------------------------------------
 
 def search(query: str, top_k: int = 3) -> list[dict]:
     """Search the knowledge base and return the *top_k* most relevant documents.

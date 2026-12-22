@@ -6,39 +6,28 @@ Linux distros.
 """
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Optional
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
-# Default Ollama endpoint
 OLLAMA_BASE_URL = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_INSTALL_SCRIPT_URL = "https://ollama.com/install.sh"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_INSTALL_SCRIPT_BYTES = 1 * 1024 * 1024  # 1 MiB cap for downloaded install script
 
 
-# ===================================================================
-# Installation
-# ===================================================================
-
-
 def is_ollama_installed() -> bool:
     """Check whether the ``ollama`` binary is on PATH."""
-    return bool(shutil_which("ollama"))
-
-
-def shutil_which(name: str) -> Optional[str]:
-    """Thin wrapper around ``shutil.which``."""
-    import shutil
-    return shutil.which(name)
+    return bool(shutil.which("ollama"))
 
 
 def install_ollama(dry_run: bool = False) -> dict[str, Any]:
@@ -52,26 +41,16 @@ def install_ollama(dry_run: bool = False) -> dict[str, Any]:
 
     system = sys.platform
     detail = ""
-    error = ""
 
     try:
         if system == "linux":
-            # Detect if apt is available (Ubuntu/Debian)
-            if shutil_which("apt-get"):
-                if dry_run:
-                    detail = "Would install Ollama via official script"
-                else:
-                    # The official install script handles Ubuntu/Debian properly
-                    _run(["curl", "-fsSL", "https://ollama.com/install.sh"])
-                    detail = "Ollama installed via official script"
+            if dry_run:
+                detail = "Would install Ollama via official script"
             else:
-                if dry_run:
-                    detail = "Would install Ollama via official script (non-apt Linux)"
-                else:
-                    _run(["curl", "-fsSL", "https://ollama.com/install.sh"])
-                    detail = "Ollama installed via official script"
+                _run(["curl", "-fsSL", OLLAMA_INSTALL_SCRIPT_URL])
+                detail = "Ollama installed via official script"
         elif system == "darwin":
-            if shutil_which("brew"):
+            if shutil.which("brew"):
                 if dry_run:
                     detail = "Would run: brew install ollama"
                 else:
@@ -81,7 +60,7 @@ def install_ollama(dry_run: bool = False) -> dict[str, Any]:
                 if dry_run:
                     detail = "Would install via official script"
                 else:
-                    _run(["curl", "-fsSL", "https://ollama.com/install.sh"])
+                    _run(["curl", "-fsSL", OLLAMA_INSTALL_SCRIPT_URL])
                     detail = "Ollama installed via official script"
         else:
             return {
@@ -94,8 +73,7 @@ def install_ollama(dry_run: bool = False) -> dict[str, Any]:
         return {"ok": True, "method": "install", "detail": detail, "error": ""}
 
     except Exception as e:
-        error = str(e)
-        return {"ok": False, "method": "failed", "detail": detail, "error": error}
+        return {"ok": False, "method": "failed", "detail": detail, "error": str(e)}
 
 
 def _download_verified_install_script(
@@ -171,13 +149,7 @@ def _run(
         if proc.returncode != 0:
             raise RuntimeError(f"Install script failed: {proc.stderr[:500]}")
         return proc
-    else:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-
-
-# ===================================================================
-# Service management
-# ===================================================================
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
 def start_ollama(wait_seconds: int = 15) -> dict[str, Any]:
@@ -189,22 +161,12 @@ def start_ollama(wait_seconds: int = 15) -> dict[str, Any]:
     if is_running():
         return {"ok": True, "detail": "Ollama is already running", "error": ""}
 
-    import subprocess
     try:
-        if sys.platform == "linux":
-            # Try systemd first, then background process
-            if shutil_which("systemctl"):
-                subprocess.run(
-                    ["sudo", "systemctl", "start", "ollama"],
-                    capture_output=True, text=True, timeout=30,
-                )
-            else:
-                # Fallback: background daemon
-                subprocess.Popen(
-                    ["ollama", "serve"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+        if sys.platform == "linux" and shutil.which("systemctl"):
+            subprocess.run(
+                ["sudo", "systemctl", "start", "ollama"],
+                capture_output=True, text=True, timeout=30,
+            )
         elif sys.platform == "darwin":
             subprocess.run(
                 ["brew", "services", "start", "ollama"],
@@ -217,7 +179,6 @@ def start_ollama(wait_seconds: int = 15) -> dict[str, Any]:
                 stderr=subprocess.DEVNULL,
             )
 
-        # Wait for it to be ready
         for _ in range(wait_seconds):
             if is_running():
                 return {"ok": True, "detail": "Ollama started successfully", "error": ""}
@@ -239,41 +200,6 @@ def is_running() -> bool:
         return False
 
 
-def stop_ollama() -> dict[str, Any]:
-    """Stop the Ollama service."""
-    try:
-        if sys.platform == "linux" and shutil_which("systemctl"):
-            subprocess.run(
-                ["sudo", "systemctl", "stop", "ollama"],
-                capture_output=True, text=True, timeout=30,
-            )
-        elif sys.platform == "darwin":
-            subprocess.run(
-                ["brew", "services", "stop", "ollama"],
-                capture_output=True, text=True, timeout=30,
-            )
-        elif sys.platform.startswith("win"):
-            subprocess.run(
-                ["taskkill", "/F", "/IM", "ollama.exe"],
-                capture_output=True, text=True, timeout=30,
-            )
-        else:
-            # No service manager — terminate the background process directly.
-            # (Ollama has no HTTP shutdown endpoint.)
-            subprocess.run(
-                ["pkill", "-f", "ollama serve"],
-                capture_output=True, text=True, timeout=30,
-            )
-        return {"ok": True, "detail": "Ollama stopped", "error": ""}
-    except Exception as e:
-        return {"ok": False, "detail": "", "error": str(e)}
-
-
-# ===================================================================
-# Systemd service setup (Linux)
-# ===================================================================
-
-
 def ensure_systemd_service() -> dict[str, Any]:
     """Ensure Ollama has a systemd service file and is enabled.
 
@@ -283,7 +209,7 @@ def ensure_systemd_service() -> dict[str, Any]:
     if sys.platform != "linux":
         return {"ok": True, "detail": "Not on Linux, skipping systemd setup", "error": ""}
 
-    if not shutil_which("systemctl"):
+    if not shutil.which("systemctl"):
         return {"ok": True, "detail": "systemctl not available, skipping", "error": ""}
 
     service_path = "/etc/systemd/system/ollama.service"
@@ -305,7 +231,6 @@ WantedBy=multi-user.target
 """
 
     try:
-        # Check if service already exists
         result = subprocess.run(
             ["systemctl", "is-active", "ollama"],
             capture_output=True, text=True, timeout=5,
@@ -322,8 +247,6 @@ WantedBy=multi-user.target
                            capture_output=True, text=True, timeout=30)
             return {"ok": True, "detail": "Existing Ollama systemd unit enabled and started", "error": ""}
 
-        # Write service file
-        import tempfile
         with tempfile.NamedTemporaryFile(mode="w", suffix=".service", delete=False) as f:
             f.write(service_content)
             tmp_path = f.name
@@ -339,11 +262,6 @@ WantedBy=multi-user.target
 
     except Exception as e:
         return {"ok": False, "detail": "", "error": str(e)}
-
-
-# ===================================================================
-# Utility
-# ===================================================================
 
 
 def get_ollama_version() -> str:

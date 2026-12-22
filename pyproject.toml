@@ -28,7 +28,7 @@ Homepage = "https://github.com/Jasonatafricanow/LocalModelService"
 
 [project.scripts]
 openclaw = "src.main:main"
-openclaw-install = "install:main"
+openclaw-install = "src.install.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["src*", "modules*"]

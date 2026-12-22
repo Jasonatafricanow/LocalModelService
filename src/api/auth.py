@@ -45,7 +45,7 @@ def _principal_for(
         )
 
     token = _bearer_token(authorization)
-    if not hmac.compare_digest(token, expected):
+    if not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
     # The memory layer stores ownership, not the secret itself.
@@ -71,3 +71,30 @@ def require_tools_principal(
         env_name="OPENCLAW_TOOLS_API_KEY",
         scope="tools",
     )
+
+
+def optional_tools_key_valid(
+    x_openclaw_tools_key: str | None = Header(default=None, alias="X-OpenClaw-Tools-Key"),
+) -> bool:
+    """Optionally authenticate tools privilege on chat endpoints.
+
+    Returns False when no tools header is supplied, True when a valid
+    OPENCLAW_TOOLS_API_KEY is presented, and raises 401/503 if an invalid or
+    unconfigured key is supplied.
+    """
+    if x_openclaw_tools_key is None:
+        return False
+    expected = os.getenv("OPENCLAW_TOOLS_API_KEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="OPENCLAW_TOOLS_API_KEY is not configured",
+        )
+    supplied = x_openclaw_tools_key.strip()
+    if supplied.startswith("Bearer "):
+        supplied = supplied[7:].strip()
+    if not supplied or not hmac.compare_digest(
+        supplied.encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise HTTPException(status_code=401, detail="Invalid tools API key")
+    return True

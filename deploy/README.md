@@ -88,7 +88,7 @@ cd /home/user/openclaw
 python3 install.py --non-interactive
 
 # 或手动
-pip install -r requirements.txt
+pip install -e .
 python3 src/main.py
 ```
 

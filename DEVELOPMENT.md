@@ -53,8 +53,7 @@ python -m pip install -e ".[test]"
 python -m pytest tests/ -q
 ```
 
-For current dependency authority, use `pyproject.toml`. The repository retains
-`requirements.txt` because existing deployment scripts consume it.
+For current dependency authority, use `pyproject.toml`.
 
 ## 5. Current boundary
 

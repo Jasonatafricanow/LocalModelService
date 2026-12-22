@@ -15,14 +15,9 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Language signatures for heuristic detection
-#
-# High-signal words per language.  Short messages (greetings, simple queries)
+# High-signal words per language. Short messages (greetings, simple queries)
 # often lack syntax cues, so we rely on distinctive function words and
 # common customer-service vocabulary.
-# ---------------------------------------------------------------------------
-
 _LANG_SIGNATURES: dict[str, set[str]] = {
     "pt": {
         "olá", "oi", "obrigado", "obrigada", "obg", "brigado",
@@ -98,49 +93,33 @@ _LANG_SIGNATURES: dict[str, set[str]] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Language-switch command patterns
-#
-# When a customer explicitly asks to change language, the session
-# immediately locks to the requested language regardless of the detection
-# window.  Each entry is a ``(compiled_regex, target_lang)`` pair.
-# ---------------------------------------------------------------------------
-
+# Explicit language-switch commands immediately lock the session regardless
+# of the detection window.
 _SWITCH_PATTERNS: list[tuple[re.Pattern, str]] = [
-    # → Portuguese
     (re.compile(
         r"\b(falar?\s*(em\s*)?portugu[êe]s|"
         r"mudar\s*para\s*portugu[êe]s|"
         r"em\s*portugu[êe]s|"
         r"fale\s*portugu[êe]s)\b", re.IGNORECASE
     ), "pt"),
-    # → English
     (re.compile(
         r"\b(speak\s*(in\s*)?english|"
         r"switch\s*to\s*english|"
         r"in\s*english(?!\s*please)|"
         r"can\s*(you\s*)?speak\s*english)\b", re.IGNORECASE
     ), "en"),
-    # → Chinese
     (re.compile(
         r"(说中文|用中文|讲中文|请说中文|请用中文|中文回答)", re.IGNORECASE
     ), "zh"),
-    # → Japanese
     (re.compile(
         r"(日本語|日本語で|にほんご|日本語で話)", re.IGNORECASE
     ), "ja"),
-    # → Spanish
     (re.compile(
         r"\b(habla(?:r)?\s*(en\s*)?español|"
         r"en\s*español|"
         r"cambiar\s*a\s*español)\b", re.IGNORECASE
     ), "es"),
 ]
-
-
-# ===================================================================
-# LangManager
-# ===================================================================
 
 
 class LangManager:
@@ -178,8 +157,6 @@ class LangManager:
         # Language-switch command detection
         switched, target = _lang.is_language_switch("Fale português")
     """
-
-    # Already has LANGUAGES, __init__, template methods, etc.
 
     LANGUAGES: dict[str, dict[str, str]] = {
         "pt": {
@@ -222,10 +199,7 @@ class LangManager:
         if extra_languages:
             self.LANGUAGES = {**self.LANGUAGES, **extra_languages}
 
-        # Merge language signatures
-        self._signatures = {
-            k: set(v) for k, v in _LANG_SIGNATURES.items()
-        }
+        self._signatures = {k: set(v) for k, v in _LANG_SIGNATURES.items()}
         if extra_signatures:
             for lang, words in extra_signatures.items():
                 if lang in self._signatures:
@@ -233,15 +207,10 @@ class LangManager:
                 else:
                     self._signatures[lang] = set(words)
 
-        # Merge switch patterns
         self._switch_patterns = list(_SWITCH_PATTERNS)
         if extra_switch_patterns:
             for regex_str, target in extra_switch_patterns:
                 self._switch_patterns.append((re.compile(regex_str, re.IGNORECASE), target))
-
-    # ------------------------------------------------------------------
-    # Template loading & caching
-    # ------------------------------------------------------------------
 
     def load_templates(self, lang: str) -> dict[str, str]:
         """Load templates for *lang*, falling back to *default_lang*."""
@@ -268,10 +237,6 @@ class LangManager:
         """Return the full template dict for *lang* (loaded & cached)."""
         return self.load_templates(lang)
 
-    # ------------------------------------------------------------------
-    # Template filling
-    # ------------------------------------------------------------------
-
     @staticmethod
     def fill(template: str, **kwargs: object) -> str:
         """Replace ``{{placeholder}}`` tokens with keyword values."""
@@ -280,18 +245,10 @@ class LangManager:
             return str(kwargs.get(key, match.group(0)))
         return re.sub(r"\{\{(\w+)\}\}", _replacer, template)
 
-    # ------------------------------------------------------------------
-    # Convenience
-    # ------------------------------------------------------------------
-
     def t(self, key: str, lang: str, default: str = "", **kwargs: object) -> str:
         """One-shot: get template + fill placeholders."""
         template = self.get(key, lang, default)
         return self.fill(template, **kwargs) if kwargs else template
-
-    # ------------------------------------------------------------------
-    # Language detection
-    # ------------------------------------------------------------------
 
     def detect_language(self, text: str) -> str:
         """Heuristic language detection based on high-signal vocabulary.
@@ -306,43 +263,29 @@ class LangManager:
         text_lower = text.lower().strip()
         scores: dict[str, int] = {lang: 0 for lang in self._signatures}
 
-        # Latin-script languages: tokenize by whitespace
         for lang in ("pt", "en", "es"):
             sig = self._signatures[lang]
             for word in text_lower.split():
-                # Check individual words (single tokens)
                 if word in sig:
                     scores[lang] += 3
-                # Check multi-word signatures (e.g. "bom dia", "por favor")
-                # by scanning the text for each phrase
             for phrase in sig:
                 if " " in phrase and phrase in text_lower:
                     scores[lang] += 5
 
-        # CJK languages: character/substring matching
         for lang in ("zh", "ja"):
             sig = self._signatures[lang]
             for token in sig:
                 if token in text_lower:
-                    # Longer matches get higher weight
                     scores[lang] += len(token) * 2
 
-        # Pick the highest score
         best_lang = self.default_lang
         best_score = 0
         for lang, score in scores.items():
             if score > best_score:
                 best_score = score
                 best_lang = lang
-            elif score == best_score and score > 0:
-                # Tie — keep the earlier one (stable)
-                pass
 
         return best_lang
-
-    # ------------------------------------------------------------------
-    # Language-switch detection
-    # ------------------------------------------------------------------
 
     def is_language_switch(self, text: str) -> tuple[bool, str]:
         """Check whether *text* contains an explicit language-switch command.
@@ -359,10 +302,6 @@ class LangManager:
                 return True, target
 
         return False, ""
-
-    # ------------------------------------------------------------------
-    # LLM language instructions
-    # ------------------------------------------------------------------
 
     def get_llm_instruction(self, lang: str) -> str:
         """Return the LLM language instruction for *lang* (soft suggestion).
@@ -394,17 +333,8 @@ class LangManager:
         entry = self.LANGUAGES.get(lang)
         return entry["name"] if entry else lang
 
-    # ------------------------------------------------------------------
-    # Cache management
-    # ------------------------------------------------------------------
-
     def clear_cache(self) -> None:
         self._cache.clear()
-
-
-# ===================================================================
-# LangSession — per-sender language state machine
-# ===================================================================
 
 
 class LangSession:
@@ -423,14 +353,6 @@ class LangSession:
         lang, is_locked = session.advance(sender, message_text)
     """
 
-    # ── State schema ────────────────────────────────────────────────
-    #   {
-    #       "locked": bool,        # True once language is finalised
-    #       "lang": str,           # Resolved language code
-    #       "samples": [str, ...], # Collected messages (window)
-    #   }
-    # ────────────────────────────────────────────────────────────────
-
     def __init__(
         self,
         manager: LangManager,
@@ -441,10 +363,6 @@ class LangSession:
         self.default_lang = default_lang
         self.window_size = window_size
         self._states: dict[str, dict] = {}
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
 
     def advance(self, sender: str, message: str) -> tuple[str, bool]:
         """Process one message from *sender*.

@@ -7,7 +7,6 @@ import base64
 import json
 import logging
 import re
-from typing import Optional
 
 import requests
 
@@ -27,10 +26,6 @@ VISION_SYSTEM_PROMPT = (
     "and an empty list for serial_numbers."
 )
 
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 def analyze_image(
     image_data: bytes,
@@ -89,10 +84,6 @@ def analyze_image(
             "error": str(e),
         }
 
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 def _parse_vision_response(content: str) -> dict:
     """Attempt to extract a JSON object from the vision model's response.

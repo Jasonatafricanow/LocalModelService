@@ -1,12 +1,7 @@
 """Tests for src/api — FastAPI endpoint integration tests.
 
-Run with::
-
-    python -m pytest tests/test_api.py -v
-
 Note: Tests that require Ollama (e.g. /chat) are skipped automatically.
 """
-from pathlib import Path
 import os
 
 os.environ.setdefault("OPENCLAW_API_KEY", "test-api-key")
@@ -14,11 +9,6 @@ os.environ.setdefault("OPENCLAW_TOOLS_API_KEY", "test-tools-key")
 
 API_HEADERS = {"Authorization": "Bearer test-api-key"}
 TOOLS_HEADERS = {"Authorization": "Bearer test-tools-key"}
-
-_root = Path(__file__).resolve().parent.parent
-import sys
-if str(_root) not in sys.path:
-    sys.path.insert(0, str(_root))
 
 import pytest
 import requests

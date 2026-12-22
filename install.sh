@@ -37,7 +37,7 @@ echo ""
 function step { echo -e "\n[step $1/$2] $3"; }
 
 step 1 4 "安装 Python 依赖"
-pip3 install --user -r "$SCRIPT_DIR/requirements.txt" 2>&1 | grep -E "(Successfully|already|ERROR)" || true
+pip3 install --user -e "$SCRIPT_DIR" 2>&1 | grep -E "(Successfully|already|ERROR)" || true
 
 step 2 4 "安装 / 启动 Ollama"
 if ! command -v ollama &>/dev/null; then

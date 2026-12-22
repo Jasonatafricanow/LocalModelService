@@ -21,45 +21,38 @@ INTENTS = [
 ]
 
 FEW_SHOT_EXAMPLES = [
-    # --- greetings ---
     {"role": "user", "content": "Olá, bom dia!"},
     {"role": "assistant", "content": "greeting"},
     {"role": "user", "content": "Hi, good morning!"},
     {"role": "assistant", "content": "greeting"},
-    # --- product inquiry ---
     {"role": "user", "content": "Qual a diferença entre o X200 e o X200 Pro?"},
     {"role": "assistant", "content": "product_inquiry"},
     {"role": "user", "content": "Does the X200 come in blue?"},
     {"role": "assistant", "content": "product_inquiry"},
-    # --- stock check ---
     {"role": "user", "content": "Tem o X300 disponível?"},
     {"role": "assistant", "content": "stock_check"},
     {"role": "user", "content": "Do you have the X200 in stock right now?"},
     {"role": "assistant", "content": "stock_check"},
     {"role": "user", "content": "Quanto custa o TAB-A70?"},
     {"role": "assistant", "content": "stock_check"},
-    # --- order status ---
     {"role": "user", "content": "Quero saber o status do meu pedido #12345"},
     {"role": "assistant", "content": "order_status"},
     {"role": "user", "content": "Where is my order #12345?"},
     {"role": "assistant", "content": "order_status"},
     {"role": "user", "content": "Meu pedido #67890 ainda não chegou"},
     {"role": "assistant", "content": "order_status"},
-    # --- return request ---
     {"role": "user", "content": "Quero devolver o produto que comprei"},
     {"role": "assistant", "content": "return_request"},
     {"role": "user", "content": "I want to return my purchase"},
     {"role": "assistant", "content": "return_request"},
     {"role": "user", "content": "Como faço para trocar este item?"},
     {"role": "assistant", "content": "return_request"},
-    # --- complaint ---
     {"role": "user", "content": "O produto chegou com defeito, quero reclamar"},
     {"role": "assistant", "content": "complaint"},
     {"role": "user", "content": "The product is damaged, I want to complain"},
     {"role": "assistant", "content": "complaint"},
     {"role": "user", "content": "Estou insatisfeito com a qualidade do produto"},
     {"role": "assistant", "content": "complaint"},
-    # --- goodbye ---
     {"role": "user", "content": "Obrigado, tchau!"},
     {"role": "assistant", "content": "goodbye"},
     {"role": "user", "content": "Thanks, bye!"},

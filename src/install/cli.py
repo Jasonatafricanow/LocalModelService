@@ -8,9 +8,8 @@ Detects your hardware, recommends models, installs Ollama, downloads
 the selected models, and configures the server.
 """
 import argparse
-import os
+import subprocess
 import sys
-import time
 from pathlib import Path
 
 # Ensure project root is on sys.path so all imports work
@@ -26,10 +25,6 @@ from src.install import models as models_mod
 # return their defaults instead of prompting (true unattended install).
 NON_INTERACTIVE = False
 
-
-# ===================================================================
-# Terminal helpers (no external deps)
-# ===================================================================
 
 def _color(code: int, text: str) -> str:
     """Wrap text in an ANSI color code."""
@@ -142,10 +137,6 @@ def step_fail(text: str) -> None:
     print(f"  {red('✗')} {text}")
 
 
-# ===================================================================
-# Installation steps
-# ===================================================================
-
 TOTAL_STEPS = 8
 
 
@@ -194,24 +185,22 @@ def step_environment() -> bool:
 
 
 def step_python_deps() -> bool:
-    """Step 2: Install Python dependencies from requirements.txt."""
+    """Step 2: Install Python dependencies from pyproject.toml."""
     step_header(2, TOTAL_STEPS, "Python 依赖安装")
 
-    req_path = _PROJECT_ROOT / "requirements.txt"
-    if not req_path.exists():
-        step_warn(f"未找到 {req_path}，跳过依赖安装")
+    pyproject_path = _PROJECT_ROOT / "pyproject.toml"
+    if not pyproject_path.exists():
+        step_warn(f"未找到 {pyproject_path}，跳过依赖安装")
         return True
 
-    import subprocess
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--user", "-r", str(req_path)],
+            [sys.executable, "-m", "pip", "install", "--user", "-e", str(_PROJECT_ROOT)],
             capture_output=True, text=True, timeout=300,
         )
         if proc.returncode == 0:
             step_ok("Python 依赖安装完成")
         else:
-            # Show only the last few lines of output
             lines = proc.stdout.strip().splitlines()[-5:]
             for line in lines:
                 if line.strip():
@@ -461,7 +450,6 @@ def step_configure(
     if non_interactive:
         print(f"  {yellow('非交互模式：请手动运行 python src/main.py 启动服务器')}")
     elif confirm("立即启动服务器？", default=True):
-        import subprocess
         try:
             subprocess.Popen(
                 [sys.executable, str(_PROJECT_ROOT / "src" / "main.py")],
@@ -474,11 +462,6 @@ def step_configure(
             print(f"  {yellow('请手动运行: python src/main.py')}")
 
     return True
-
-
-# ===================================================================
-# Main
-# ===================================================================
 
 
 def main() -> int:
@@ -518,44 +501,33 @@ def main() -> int:
         print(f"\n  {yellow('安装已取消')}")
         return 0
 
-    # === Step 1: Environment ===
     if not step_environment():
         print(f"\n  {red('环境检测未通过，安装终止。')}")
         return 1
 
-    # === Step 2: Python dependencies ===
     step_python_deps()
 
-    # === Step 3: Ollama installation ===
     if not step_ollama_install():
         print(f"\n  {red('Ollama 安装失败，安装终止。')}")
         return 1
 
-    # === Step 4: Ollama service ===
     if not step_ollama_start():
         print(f"\n  {red('Ollama 服务启动失败，安装终止。')}")
         return 1
 
-    # === Step 5: GPU detection & recommendation ===
     recommendation = step_gpu_detection()
-
-    # Optional positional [model] overrides the recommended chat model.
     if args.model:
         recommendation["chat"] = args.model
 
     gpu_vram_gb = recommendation.get("vram_gb", 0)
-
-    # === Step 6: Model selection ===
     models = step_model_selection(recommendation)
 
-    # === Step 7: Download models ===
     if args.skip_download:
         step_header(7, TOTAL_STEPS, "下载模型")
         step_warn("--skip-download 已指定，跳过下载")
     else:
         step_download(models)
 
-    # === Step 8: Configure & launch ===
     step_configure(
         models,
         gpu_vram_gb=gpu_vram_gb,

@@ -6,85 +6,119 @@ Built on top of the GPU detector and Ollama API to provide:
 3. Model download with progress
 4. Auto-configuration of agent_llm_config.json
 """
+from collections.abc import Callable
+from dataclasses import dataclass
 import json
 import logging
-import os
 import subprocess
-import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
-
-import requests
+from typing import Any
 
 from . import ollama as ollama_mod
 
 logger = logging.getLogger(__name__)
 
-# Relative to project root (resolved from this file's location)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 CONFIG_FILE = _PROJECT_ROOT / "config" / "agent_llm_config.json"
 
-# Well-known model sizes for comparison
-MODEL_SIZES = {
-    "qwen2.5:0.5b": {"params": "0.5B", "ram_min": 2, "disk": 0.5},
-    "qwen2.5:1.5b": {"params": "1.5B", "ram_min": 4, "disk": 1.0},
-    "qwen2.5:3b": {"params": "3B", "ram_min": 4, "disk": 2.0},
-    "qwen2.5:7b": {"params": "7B", "ram_min": 8, "disk": 4.5},
-    "qwen2.5:14b": {"params": "14B", "ram_min": 16, "disk": 9.0},
-    "qwen2.5:32b": {"params": "32B", "ram_min": 24, "disk": 20.0},
-    "qwen2.5:72b": {"params": "72B", "ram_min": 48, "disk": 45.0},
-    "qwen2.5vl:3b": {"params": "3B (VL)", "ram_min": 4, "disk": 2.0},
-    "qwen2.5vl:7b": {"params": "7B (VL)", "ram_min": 8, "disk": 4.5},
-    "qwen2.5vl:14b": {"params": "14B (VL)", "ram_min": 12, "disk": 9.0},
-    "qwen2.5vl:32b": {"params": "32B (VL)", "ram_min": 20, "disk": 19.0},
-    "qwen2.5vl:72b": {"params": "72B (VL)", "ram_min": 40, "disk": 43.0},
-    "nomic-embed-text": {"params": "embed", "ram_min": 2, "disk": 0.3},
-    "llama3.2:3b": {"params": "3B", "ram_min": 4, "disk": 2.0},
-    "llama3.2:1b": {"params": "1B", "ram_min": 4, "disk": 1.0},
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Single source of truth for a model's size, Q4 peak VRAM, and FP16 KV footprint."""
+
+    params: str
+    ram_min: int
+    disk_gb: float
+    vram_gb: float
+    kv_per_1k_gb: float | None = None
+
+
+@dataclass(frozen=True)
+class TierSpec:
+    """Single source of truth for a hardware tier's UI copy and chat/vision pair."""
+
+    label: str
+    note: str
+    chat: str
+    vision: str | None
+
+
+# VL VRAM entries reflect PEAK VRAM (including vision encoder compute buffers
+# during image processing), which is the worst case for VRAM planning.
+# KV cache entries are conservative FP16 GB per 1 024 tokens (Qwen uses GQA).
+MODEL_SPECS: dict[str, ModelSpec] = {
+    "qwen2.5:0.5b":     ModelSpec("0.5B",     2,  0.5,  0.5),
+    "qwen2.5:1.5b":     ModelSpec("1.5B",     4,  1.0,  1.0),
+    "qwen2.5:3b":       ModelSpec("3B",       4,  2.0,  2.0, 0.06),
+    "qwen2.5:7b":       ModelSpec("7B",       8,  4.5,  4.5, 0.12),
+    "qwen2.5:14b":      ModelSpec("14B",     16,  9.0,  9.0, 0.20),
+    "qwen2.5:32b":      ModelSpec("32B",     24, 20.0, 19.0, 0.22),
+    "qwen2.5:72b":      ModelSpec("72B",     48, 45.0, 43.0),
+    "qwen2.5vl:3b":     ModelSpec("3B (VL)",  4,  2.0,  4.0, 0.08),
+    "qwen2.5vl:7b":     ModelSpec("7B (VL)",  8,  4.5,  7.5, 0.14),
+    "qwen2.5vl:14b":    ModelSpec("14B (VL)", 12, 9.0, 11.0, 0.22),
+    "qwen2.5vl:32b":    ModelSpec("32B (VL)", 20, 19.0, 21.0, 0.25),
+    "qwen2.5vl:72b":    ModelSpec("72B (VL)", 40, 43.0, 45.0, 0.30),
+    "nomic-embed-text": ModelSpec("embed",    2,  0.3,  0.3),
+    "llama3.2:3b":      ModelSpec("3B",       4,  2.0,  2.0),
+    "llama3.2:1b":      ModelSpec("1B",       4,  1.0,  1.0),
 }
 
-# Tier metadata for installer UI (model names come from gpu_detector results)
-TIER_META = {
-    "cpu": {
-        "label": "CPU (no GPU)",
-        "note": "Qwen2.5 3B for daily use; can also pull qwen2.5vl:3b for vision testing (slow but works)",
-    },
-    "nvidia_8gb": {
-        "label": "NVIDIA ~8 GB (e.g. RTX 4060)",
-        "note": "Multimodal (VL) — 3B fits comfortably with room for context",
-    },
-    "nvidia_16gb": {
-        "label": "NVIDIA ~16 GB (e.g. RTX 4070+)",
-        "note": "Multimodal (VL) — 14B Q4 (~9 GB) with GPU headroom",
-    },
-    "amd_16gb": {
-        "label": "AMD ~16 GB (e.g. RX 9070 XT)",
-        "note": "Multimodal (VL) — ROCm verified, 14B Q4 fits",
-    },
-    "high": {
-        "label": "High-end (24GB+)",
-        "note": "Multimodal (VL) — 32B Q4 for production quality",
-    },
+# On 8 GB cards the 7B chat + 7B vision pair cannot stay resident simultaneously,
+# so write_config uses a finite keep_alive to let Ollama swap models on demand.
+TIER_SPECS: dict[str, TierSpec] = {
+    "cpu": TierSpec(
+        label="CPU (no GPU)",
+        note="Qwen2.5 3B for daily use; can also pull qwen2.5vl:3b for vision testing (slow but works)",
+        chat="qwen2.5:3b",
+        vision=None,
+    ),
+    "nvidia_8gb": TierSpec(
+        label="NVIDIA ~8 GB (e.g. RTX 4060)",
+        note="Qwen2.5 7B chat + 7B VL — fits with model swapping on 8 GB cards",
+        chat="qwen2.5:7b",
+        vision="qwen2.5vl:7b",
+    ),
+    "nvidia_16gb": TierSpec(
+        label="NVIDIA ~16 GB (e.g. RTX 4070+)",
+        note="Multimodal (VL) — 14B Q4 (~9 GB) with GPU headroom",
+        chat="qwen2.5:14b",
+        vision="qwen2.5vl:7b",
+    ),
+    "amd_16gb": TierSpec(
+        label="AMD ~16 GB (e.g. RX 9070 XT)",
+        note="Multimodal (VL) — ROCm verified, 14B Q4 fits",
+        chat="qwen2.5:14b",
+        vision="qwen2.5vl:7b",
+    ),
+    "high": TierSpec(
+        label="High-end (24GB+)",
+        note="Multimodal (VL) — 32B Q4 for production quality",
+        chat="qwen2.5:32b",
+        vision="qwen2.5vl:7b",
+    ),
 }
 
-# Concrete chat + vision model per tier (matches CLAUDE_TASK.md).
-# ``vision`` is a *separate* multimodal model; ``None`` skips vision.
-# Note: on 8 GB cards the chat + vision pair does not fit in VRAM at the
-# same time, so vision runs by swapping models (see ``write_config`` which
-# uses a finite keep_alive for tight cards).
-TIER_MODELS = {
-    "cpu":         {"chat": "qwen2.5:3b",  "vision": None},
-    "nvidia_8gb":  {"chat": "qwen2.5:7b",  "vision": "qwen2.5vl:7b"},
-    "nvidia_16gb": {"chat": "qwen2.5:14b", "vision": "qwen2.5vl:7b"},
-    "amd_16gb":    {"chat": "qwen2.5:14b", "vision": "qwen2.5vl:7b"},
-    "high":        {"chat": "qwen2.5:32b", "vision": "qwen2.5vl:7b"},
-}
+# Derived compatibility views backed by MODEL_SPECS / TIER_SPECS.
+MODEL_SIZES = {k: {"params": s.params, "ram_min": s.ram_min, "disk": s.disk_gb} for k, s in MODEL_SPECS.items()}
+MODEL_VRAM_GB = {k: s.vram_gb for k, s in MODEL_SPECS.items()}
+KV_CACHE_PER_1K_TOKENS_GB = {k: s.kv_per_1k_gb for k, s in MODEL_SPECS.items() if s.kv_per_1k_gb is not None}
+TIER_META = {k: {"label": t.label, "note": t.note} for k, t in TIER_SPECS.items()}
+TIER_MODELS = {k: {"chat": t.chat, "vision": t.vision} for k, t in TIER_SPECS.items()}
+
+OLLAMA_OVERHEAD_GB = 0.3  # Minimal Ollama + CUDA context overhead
+SAFETY_MARGIN_GB = 0.3    # Small headroom
 
 
-# ===================================================================
-# Recommendation
-# ===================================================================
+def _resolve_tier(gpu_type: str, vram: float) -> str:
+    if gpu_type in ("nvidia", "amd") and vram >= 24:
+        return "high"
+    if gpu_type == "nvidia":
+        return "nvidia_16gb" if vram >= 14 else "nvidia_8gb"
+    if gpu_type == "amd":
+        return "amd_16gb"
+    return "cpu"
 
 
 def get_recommendation_from_gpu(gpu_info: dict[str, Any]) -> dict[str, Any]:
@@ -92,171 +126,78 @@ def get_recommendation_from_gpu(gpu_info: dict[str, Any]) -> dict[str, Any]:
 
     Model names are read directly from *gpu_info* (which comes from
     :func:`gpu_detector.detect_gpu`), keeping model selection centralised.
-
-    Args:
-        gpu_info: Output from :func:`detect.check_gpu`
-
-    Returns:
-        dict with keys: tier, label, chat, vision, embed, note,
-        alternatives (list of other suitable configs)
     """
     gpu_type = gpu_info.get("type", "cpu")
     vram = gpu_info.get("vram_gb", 0)
+    tier = _resolve_tier(gpu_type, vram)
+    spec = TIER_SPECS.get(tier, TIER_SPECS["cpu"])
 
-    if gpu_type == "cpu":
-        tier = "cpu"
-    elif gpu_type == "nvidia":
-        if vram >= 24:
-            tier = "high"
-        elif vram >= 14:
-            tier = "nvidia_16gb"
-        else:
-            tier = "nvidia_8gb"
-    elif gpu_type == "amd":
-        if vram >= 24:
-            tier = "high"
-        else:
-            tier = "amd_16gb"
-    else:
-        tier = "cpu"
-
-    meta = TIER_META.get(tier, TIER_META["cpu"])
-
-    result = {
-        "tier": tier,
-        "vram_gb": vram,
-        "label": meta["label"],
-        "chat": gpu_info.get("recommended_model", "qwen2.5:3b"),
-        "vision": gpu_info.get("recommended_vision_model"),
-        "embed": "nomic-embed-text",
-        "note": meta["note"],
-        "alternatives": [],
-    }
-
-    # Build alternatives list (different VRAM tiers the user might consider).
-    # Each alternative carries concrete model names so the installer can
-    # actually download the selected combo.
     alt_tiers = ["cpu"]
     if tier in ("nvidia_8gb", "cpu"):
         alt_tiers.append("nvidia_16gb")
     if tier != "high":
         alt_tiers.append("high")
 
-    result["alternatives"] = [
-        {
-            "label": TIER_META[t]["label"],
-            "note": TIER_META[t]["note"],
-            "chat": TIER_MODELS[t]["chat"],
-            "vision": TIER_MODELS[t]["vision"],
-        }
-        for t in alt_tiers if t != tier
-    ]
+    return {
+        "tier": tier,
+        "vram_gb": vram,
+        "label": spec.label,
+        "chat": gpu_info.get("recommended_model", "qwen2.5:3b"),
+        "vision": gpu_info.get("recommended_vision_model"),
+        "embed": "nomic-embed-text",
+        "note": spec.note,
+        "alternatives": [
+            {
+                "label": TIER_SPECS[t].label,
+                "note": TIER_SPECS[t].note,
+                "chat": TIER_SPECS[t].chat,
+                "vision": TIER_SPECS[t].vision,
+            }
+            for t in alt_tiers if t != tier
+        ],
+    }
 
-    return result
+
+def _find_model_spec(model_name: str) -> ModelSpec | None:
+    if not model_name:
+        return None
+    exact = MODEL_SPECS.get(model_name)
+    if exact is not None:
+        return exact
+    for key in sorted(MODEL_SPECS, key=len, reverse=True):
+        if model_name.startswith(key):
+            return MODEL_SPECS[key]
+    base = model_name.partition(":")[0]
+    for key, spec in MODEL_SPECS.items():
+        if key.startswith(f"{base}:") or key == base:
+            return spec
+    return None
 
 
 def get_model_size_info(model_name: str) -> dict[str, Any]:
     """Return size info for a known model, or a best-guess."""
-    known = MODEL_SIZES.get(model_name)
-    if known:
-        return known
-    # Try partial match (strip quant suffix if any)
-    base = model_name.split(":")[0] if ":" in model_name else model_name
-    for key, val in MODEL_SIZES.items():
-        if key.startswith(base):
-            return val
+    spec = _find_model_spec(model_name)
+    if spec is not None:
+        return {"params": spec.params, "ram_min": spec.ram_min, "disk": spec.disk_gb}
     return {"params": "?", "ram_min": 8, "disk": 5.0}
-
-
-# ===================================================================
-# VRAM estimation and context-length recommendation
-# ===================================================================
-
-# Approximate VRAM consumed by each model in GB (Q4 quantised)
-MODEL_VRAM_GB = {
-    # Pure text models (Q4) — stable, no image spike
-    "qwen2.5:0.5b":    0.5,
-    "qwen2.5:1.5b":    1.0,
-    "qwen2.5:3b":      2.0,
-    "qwen2.5:7b":      4.5,
-    "qwen2.5:14b":     9.0,
-    "qwen2.5:32b":    19.0,
-    "qwen2.5:72b":    43.0,
-    # VL models (Q4) — PEAK VRAM (includes vision encoder compute buffers
-    # during image processing, which is the worst case for VRAM planning)
-    "qwen2.5vl:3b":   4.0,   # idles 3.5 GB, peaks 4.0 GB when processing image
-    "qwen2.5vl:7b":   7.5,   # peaks near 8 GB limit — risky on 8GB cards
-    "qwen2.5vl:14b": 11.0,   # estimated peak on 16 GB GPUs
-    "qwen2.5vl:32b": 21.0,   # estimated peak
-    "qwen2.5vl:72b": 45.0,   # estimated peak
-    # Embeddings / other
-    "nomic-embed-text": 0.3,
-    "llama3.2:3b":     2.0,
-    "llama3.2:1b":     1.0,
-}
-
-# Overhead — peak model VRAM already includes vision compute buffers,
-# so we just need minimal CUDA/Ollama overhead + small safety margin.
-OLLAMA_OVERHEAD_GB    = 0.3   # Minimal Ollama + CUDA context overhead
-SAFETY_MARGIN_GB      = 0.3   # Small headroom
-
-# KV cache footprint per 1 024 tokens, in GB.
-# Qwen models use GQA (Grouped Query Attention) reducing KV pressure.
-# Numbers are conservative (FP16 KV cache).
-KV_CACHE_PER_1K_TOKENS_GB = {
-    # Model family          → GB per 1 024 tokens
-    "qwen2.5vl:3b":     0.08,
-    "qwen2.5vl:7b":     0.14,
-    "qwen2.5vl:14b":    0.22,
-    "qwen2.5vl:32b":    0.25,
-    "qwen2.5vl:72b":    0.30,
-    "qwen2.5:7b":        0.12,
-    "qwen2.5:14b":       0.20,
-    "qwen2.5:32b":       0.22,
-    "qwen2.5:3b":        0.06,
-}
 
 
 def _find_model_vram(model_name: str) -> float:
     """Estimate VRAM footprint for *model_name* in GB."""
-    if model_name in MODEL_VRAM_GB:
-        return MODEL_VRAM_GB[model_name]
-    # Partial match (strip variant suffix)
-    for key, val in MODEL_VRAM_GB.items():
-        if model_name.startswith(key.rstrip("0123456789:b")):
-            return val
-    # Unknown model — use disk estimate if available
-    size_info = get_model_size_info(model_name)
-    return size_info.get("disk", 8.0)
+    spec = _find_model_spec(model_name)
+    return spec.vram_gb if spec is not None else 8.0
 
 
 def _find_kv_cache_gb_per_1k(model_name: str) -> float:
     """Estimate KV cache footprint per 1 024 tokens in GB."""
-    if model_name in KV_CACHE_PER_1K_TOKENS_GB:
-        return KV_CACHE_PER_1K_TOKENS_GB[model_name]
-    for key, val in KV_CACHE_PER_1K_TOKENS_GB.items():
-        if model_name.startswith(key[:12]):
-            return val
-    # Unknown — use a safe default
-    return 0.20
+    spec = _find_model_spec(model_name)
+    return spec.kv_per_1k_gb if spec is not None and spec.kv_per_1k_gb is not None else 0.20
 
 
 def calc_remaining_vram(gpu_vram_gb: float, chat_model: str) -> dict[str, Any]:
-    """Calculate how much VRAM is left after loading *chat_model*.
-
-    Args:
-        gpu_vram_gb: Total GPU VRAM in GB.
-        chat_model: Model tag (e.g. ``qwen2.5vl:14b``).
-
-    Returns:
-        dict with keys: total_gb, model_gb, overhead_gb, remaining_gb, detail
-    """
+    """Calculate how much VRAM is left after loading *chat_model*."""
     model_gb = _find_model_vram(chat_model)
-
     overhead_gb = OLLAMA_OVERHEAD_GB + SAFETY_MARGIN_GB
-    # Note: VL model peak already includes vision compute buffers in MODEL_VRAM_GB,
-    # so no additional VL_ENCODER_MARGIN is needed here.
-
     remaining_gb = gpu_vram_gb - model_gb - overhead_gb
 
     return {
@@ -277,52 +218,29 @@ def recommend_num_ctx(gpu_vram_gb: float, chat_model: str) -> int:
 
     Ollama pre-allocates KV cache for the full context window, so this
     value directly determines VRAM usage.  Clamped to common tiers.
-
-    Returns:
-        Recommended ``num_ctx`` (0 = Ollama default 2048).
     """
-    vram = calc_remaining_vram(gpu_vram_gb, chat_model)
-    remaining_gb = vram["remaining_gb"]
+    remaining_gb = calc_remaining_vram(gpu_vram_gb, chat_model)["remaining_gb"]
     kv_per_1k = _find_kv_cache_gb_per_1k(chat_model)
 
     if kv_per_1k <= 0 or remaining_gb <= 0:
         return 512
 
-    max_1k_blocks = int(remaining_gb / kv_per_1k)
-    max_tokens = max_1k_blocks * 1024
-
-    # Clamp to reasonable tiers (large values for high-end cards)
+    max_tokens = int(remaining_gb / kv_per_1k) * 1024
     for tier in (32768, 16384, 8192, 4096, 2048, 1024, 512, 256):
         if max_tokens >= tier:
             return tier
     return 256
 
 
-# ===================================================================
-# Download
-# ===================================================================
-
-
 def pull_model(
     model_name: str,
-    on_progress: Optional[callable] = None,
+    on_progress: Callable | None = None,
     timeout: int = 1800,
 ) -> dict[str, Any]:
-    """Pull an Ollama model, optionally showing progress.
-
-    Args:
-        model_name: Full model tag (e.g. ``qwen2.5:7b``).
-        on_progress: Optional callback ``(model, status_line)`` called
-            on each status line from the pull.
-        timeout: Max seconds to wait for the pull to complete.
-
-    Returns:
-        dict with keys: ok, name, detail, error
-    """
+    """Pull an Ollama model, optionally reporting progress lines."""
     logger.info("Pulling model: %s", model_name)
 
     try:
-        # Run `ollama pull` which shows a progress spinner in the terminal
         process = subprocess.Popen(
             ["ollama", "pull", model_name],
             stdout=subprocess.PIPE,
@@ -330,16 +248,11 @@ def pull_model(
             text=True,
         )
 
-        last_line = ""
         start = time.time()
         for line in iter(process.stdout.readline, ""):
-            if not line:
-                break
             line = line.strip()
-            if line:
-                last_line = line
-                if on_progress:
-                    on_progress(model_name, line)
+            if line and on_progress:
+                on_progress(model_name, line)
 
             if time.time() - start > timeout:
                 process.kill()
@@ -353,7 +266,6 @@ def pull_model(
         process.wait()
 
         if process.returncode == 0:
-            # Verify it was pulled
             available = ollama_mod.list_models()
             pulled = any(m["name"] == model_name for m in available)
             return {
@@ -362,13 +274,12 @@ def pull_model(
                 "detail": f"Downloaded {model_name}" if pulled else "Model not found after pull",
                 "error": "" if pulled else "Ollama reports model missing after pull",
             }
-        else:
-            return {
-                "ok": False,
-                "name": model_name,
-                "detail": "",
-                "error": f"ollama pull returned exit code {process.returncode}",
-            }
+        return {
+            "ok": False,
+            "name": model_name,
+            "detail": "",
+            "error": f"ollama pull returned exit code {process.returncode}",
+        }
 
     except FileNotFoundError:
         return {
@@ -386,42 +297,28 @@ def pull_model(
         }
 
 
-# ===================================================================
-# Configuration
-# ===================================================================
-
-
 def write_config(
     chat_model: str,
-    vision_model: Optional[str] = None,
+    vision_model: str | None = None,
     embed_model: str = "nomic-embed-text",
     server_port: int = 5000,
     gpu_vram_gb: float = 0,
 ) -> dict[str, Any]:
     """Write the selected models into ``config/agent_llm_config.json``.
 
-    Creates the config directory if it doesn't exist.
-
-    When *gpu_vram_gb* is > 0, the ``num_ctx`` (context window) is
-    auto-tuned to the largest safe value for the available VRAM.
+    When *gpu_vram_gb* is > 0, ``num_ctx`` is auto-tuned to the largest safe
+    value for the available VRAM.
     """
-    num_ctx = 4096   # default context window
-    max_tokens = 2048  # max output tokens (doesn't affect KV cache pre-allocation)
+    num_ctx = 4096
+    max_tokens = 2048  # output cap (does not affect KV cache pre-allocation)
     vram_report = ""
     if gpu_vram_gb > 0:
         vram = calc_remaining_vram(gpu_vram_gb, chat_model)
         num_ctx = recommend_num_ctx(gpu_vram_gb, chat_model)
         vram_report = f" | {vram['detail']} → num_ctx={num_ctx}"
 
-    # keep_alive: pin the chat model in VRAM (-1) only when there is no
-    # separate vision model or the card is large enough to hold both.
-    # On tight cards (<16 GB) with a separate vision model, use a finite
-    # keep_alive so Ollama can swap the chat model out to load the vision
-    # model when VRAM is tight; otherwise pin it resident (-1).
-    if vision_model and 0 < gpu_vram_gb < 16:
-        keep_alive = 300
-    else:
-        keep_alive = -1
+    # Pin chat model resident (-1) unless a tight card (<16 GB) must swap with a separate vision model.
+    keep_alive = 300 if (vision_model and 0 < gpu_vram_gb < 16) else -1
 
     config = {
         "llm": {

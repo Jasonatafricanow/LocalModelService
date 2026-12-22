@@ -1,11 +1,4 @@
 """Order lookups over WhatsApp must not leak other customers' orders."""
-from pathlib import Path
-import sys
-
-_root = Path(__file__).resolve().parent.parent
-if str(_root) not in sys.path:
-    sys.path.insert(0, str(_root))
-
 from unittest.mock import patch
 
 from modules.whatsapp_cs import business_ops

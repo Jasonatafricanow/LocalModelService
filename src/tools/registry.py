@@ -57,10 +57,5 @@ class ToolRegistry:
     def to_langchain_tools(self) -> list[LangChainTool]:
         return [t._to_langchain() for t in self._tools.values()]
 
-    # Temporary compatibility for existing callers. Keep this last so it can
-    # never shadow the builtin list in later annotations.
-    def list(self) -> list[dict[str, Any]]:
-        return self.list_tools()
-
 
 registry = ToolRegistry()

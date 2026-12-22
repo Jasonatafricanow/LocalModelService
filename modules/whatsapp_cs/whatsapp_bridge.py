@@ -89,13 +89,9 @@ class WhatsAppBridge:
                 "Content-Type": "application/json",
             }
             proxy_msg = f" (proxy: {self.proxies['https']})" if self.proxies else ""
-            logger.info(
-                "WhatsApp bridge configured%s", proxy_msg,
-            )
+            logger.debug("WhatsApp bridge configured%s", proxy_msg)
         else:
-            logger.info(
-                "WhatsApp bridge not configured — running in mock mode"
-            )
+            logger.debug("WhatsApp bridge not configured — running in mock mode")
 
     def is_configured(self) -> bool:
         return self._configured
@@ -103,7 +99,7 @@ class WhatsAppBridge:
     def send_message(self, to: str, text: str) -> dict:
         """Send a text message to a WhatsApp user."""
         if not self._configured:
-            logger.info("[MOCK WhatsApp] To: %s | Text: %s", to, text[:200])
+            logger.debug("[MOCK WhatsApp] To: %s | Text: %s", to, text[:200])
             return {"status": "mock_sent", "to": to}
 
         payload = {
@@ -129,7 +125,7 @@ class WhatsAppBridge:
     def mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read."""
         if not self._configured:
-            logger.info("[MOCK WhatsApp] Mark as read: %s", message_id)
+            logger.debug("[MOCK WhatsApp] Mark as read: %s", message_id)
             return {"status": "mock_sent"}
 
         payload = {

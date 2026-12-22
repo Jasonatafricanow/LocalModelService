@@ -1,10 +1,4 @@
 """Tests for src/tools/registry.py"""
-from pathlib import Path
-_root = Path(__file__).resolve().parent.parent
-import sys
-if str(_root) not in sys.path:
-    sys.path.insert(0, str(_root))
-
 import pytest
 from pydantic import BaseModel
 from src.tools.registry import ToolRegistry, BaseTool
@@ -50,7 +44,7 @@ def test_get_nonexistent_returns_none():
 
 
 def test_list_returns_all_tools():
-    """list() returns metadata for all registered tools."""
+    """list_tools() returns metadata for all registered tools."""
     registry = ToolRegistry()
 
     class ToolA(BaseTool):
@@ -66,14 +60,14 @@ def test_list_returns_all_tools():
 
     registry.register(ToolA())
     registry.register(ToolB())
-    result = registry.list()
+    result = registry.list_tools()
     assert len(result) == 2
     names = {t["name"] for t in result}
     assert names == {"tool_a", "tool_b"}
 
 
 def test_list_returns_args_schema():
-    """list() returns args_schema when available."""
+    """list_tools() returns args_schema when available."""
     registry = ToolRegistry()
 
     class ThingInput(BaseModel):
@@ -89,7 +83,7 @@ def test_list_returns_args_schema():
             return str(kwargs)
 
     registry.register(ThingTool())
-    result = registry.list()
+    result = registry.list_tools()
     assert len(result) == 1
     schema = result[0]["args_schema"]
     assert schema is not None
@@ -98,7 +92,7 @@ def test_list_returns_args_schema():
 
 
 def test_list_args_schema_none():
-    """list() returns args_schema as None when tool has no schema."""
+    """list_tools() returns args_schema as None when tool has no schema."""
     registry = ToolRegistry()
 
     class SimpleTool(BaseTool):
@@ -110,7 +104,7 @@ def test_list_args_schema_none():
             return "ok"
 
     registry.register(SimpleTool())
-    result = registry.list()
+    result = registry.list_tools()
     assert result[0]["args_schema"] is None
 
 
@@ -128,7 +122,7 @@ def test_multiple_registrations():
 
     registry.register(T1())
     registry.register(T2())
-    assert len(registry.list()) == 2
+    assert len(registry.list_tools()) == 2
 
 
 def test_to_langchain_tools():

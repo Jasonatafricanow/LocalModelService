@@ -1,10 +1,4 @@
 """Tests for src/tools/builtin/time_tool.py"""
-from pathlib import Path
-_root = Path(__file__).resolve().parent.parent
-import sys
-if str(_root) not in sys.path:
-    sys.path.insert(0, str(_root))
-
 from datetime import datetime
 
 from src.tools.builtin.time_tool import TimeTool, TimeInput

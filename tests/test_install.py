@@ -295,3 +295,43 @@ class TestWriteConfig:
         finally:
             models_mod._PROJECT_ROOT = orig_root
             models_mod.CONFIG_FILE = orig_cfg
+
+    def test_write_config_defaults_to_loopback_and_passes_bind_security(self, tmp_path, monkeypatch):
+        """Generated server config must bind loopback so startup security gate succeeds."""
+        import json
+        from src.main import validate_bind_security
+
+        monkeypatch.delenv("OPENCLAW_API_KEY", raising=False)
+        tmp_root = tmp_path / "project_loopback"
+        tmp_root.mkdir()
+        monkeypatch.setattr(models_mod, "_PROJECT_ROOT", tmp_root)
+        monkeypatch.setattr(models_mod, "CONFIG_FILE", tmp_root / "config" / "agent_llm_config.json")
+
+        result = models_mod.write_config(chat_model="qwen2.5:3b")
+        assert result["ok"] is True
+        with open(models_mod.CONFIG_FILE, encoding="utf-8") as f:
+            cfg = json.load(f)
+
+        validate_bind_security(cfg["server"]["host"])
+        assert cfg["server"]["host"] == "127.0.0.1"
+
+
+class TestConsoleEntrypoints:
+    def test_pyproject_console_scripts_resolve_packaged_callables(self):
+        """All console scripts must target packaged src/modules callables."""
+        import importlib
+        import re
+
+        pyproject = (_root / "pyproject.toml").read_text(encoding="utf-8")
+        section = re.search(r"(?ms)^\[project\.scripts\]\s*\n(.*?)(?:^\[|\Z)", pyproject)
+        assert section is not None
+        scripts = dict(re.findall(r'(?m)^([A-Za-z0-9_.-]+)\s*=\s*"([^"]+)"', section.group(1)))
+        assert {"openclaw", "openclaw-install"}.issubset(scripts.keys())
+
+        for name, target in scripts.items():
+            module_name, attr_name = target.split(":", 1)
+            assert module_name.startswith(("src.", "modules.")), (
+                f"console script {name!r} targets unpackaged module {target!r}"
+            )
+            mod = importlib.import_module(module_name)
+            assert callable(getattr(mod, attr_name)), f"{target!r} is not callable"

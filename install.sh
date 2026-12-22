@@ -41,7 +41,17 @@ pip3 install --user -r "$SCRIPT_DIR/requirements.txt" 2>&1 | grep -E "(Successfu
 
 step 2 4 "安装 / 启动 Ollama"
 if ! command -v ollama &>/dev/null; then
-    curl -fsSL https://ollama.com/install.sh | sh
+    if [[ -z "${OLLAMA_INSTALL_SCRIPT_SHA256:-}" ]]; then
+        echo "Refusing unverified curl|sh install: set OLLAMA_INSTALL_SCRIPT_SHA256 to the expected SHA-256 digest or install Ollama manually from https://ollama.com/download" >&2
+        exit 1
+    fi
+    TMP_SCRIPT="$(mktemp)"
+    trap 'rm -f "$TMP_SCRIPT"' EXIT
+    curl -fsSL --proto '=https' --tlsv1.2 https://ollama.com/install.sh -o "$TMP_SCRIPT"
+    echo "${OLLAMA_INSTALL_SCRIPT_SHA256}  ${TMP_SCRIPT}" | sha256sum -c -
+    sh "$TMP_SCRIPT"
+    rm -f "$TMP_SCRIPT"
+    trap - EXIT
 fi
 if ! curl -s http://localhost:11434/api/tags &>/dev/null; then
     ollama serve &>/dev/null &

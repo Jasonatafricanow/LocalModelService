@@ -439,7 +439,7 @@ def write_config(
         "agent": {
             "system_prompt": "你是一个智能助手，基于本地大模型运行。你可以帮助用户解答问题、提供信息和完成各种任务。请用中文回答用户的问题，保持友好和专业的态度。",
             "max_history": 40,
-            "enable_tools": True,
+            "enable_tools": False,
         },
         "server": {
             "host": "127.0.0.1",

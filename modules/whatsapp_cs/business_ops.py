@@ -173,8 +173,10 @@ def get_order_status(order_id: str, requester_phone: Optional[str] = None) -> di
     {order_id, found, status, estimated_delivery, total}
 
     Order numbers are short and guessable, so when the caller passes the
-    requester's phone and the record carries one, a mismatch is reported as
-    "not found" — one customer cannot read another customer's order.
+    requester's phone, ownership verification fails closed: if the order has
+    no recorded owner phone or the phone does not match, it is reported as
+    "not found" — one customer cannot read another customer's (or an unowned)
+    order.
     """
     oid = str(order_id).strip()
     if store_api.is_enabled():
@@ -195,7 +197,7 @@ def get_order_status(order_id: str, requester_phone: Optional[str] = None) -> di
 
     owner_phone = info.pop("phone", None)
     owned = _same_phone(owner_phone, requester_phone)
-    if requester_phone and owner_phone and not owned:
+    if requester_phone and (not owner_phone or not owned):
         logger.warning("order %s requested by a phone that does not own it", oid)
         return _not_found(oid)
     return info

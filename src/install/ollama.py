@@ -4,18 +4,25 @@ Supports Ubuntu (apt) and macOS (brew).  Falls back to the official
 ``curl -fsSL https://ollama.com/install.sh | sh`` script for other
 Linux distros.
 """
+import hashlib
+import hmac
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
 # Default Ollama endpoint
 OLLAMA_BASE_URL = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+OLLAMA_INSTALL_SCRIPT_URL = "https://ollama.com/install.sh"
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_MAX_INSTALL_SCRIPT_BYTES = 1 * 1024 * 1024  # 1 MiB cap for downloaded install script
 
 
 # ===================================================================
@@ -91,18 +98,72 @@ def install_ollama(dry_run: bool = False) -> dict[str, Any]:
         return {"ok": False, "method": "failed", "detail": detail, "error": error}
 
 
-def _run(cmd: list[str], timeout: int = 300) -> subprocess.CompletedProcess:
-    """Run a command with real-time output and capture error."""
-    # For curl-to-sh, we pipe to sh
-    if cmd == ["curl", "-fsSL", "https://ollama.com/install.sh"]:
-        logger.info("Downloading Ollama install script...")
-        import requests
-        resp = requests.get("https://ollama.com/install.sh", timeout=30)
+def _download_verified_install_script(
+    url: str = OLLAMA_INSTALL_SCRIPT_URL,
+    expected_sha256: Optional[str] = None,
+    timeout: int = 30,
+) -> str:
+    """Download the official Ollama install script and verify its SHA-256 digest.
+
+    To prevent supply-chain compromise via unverified ``curl | sh`` execution,
+    callers must provide a 64-character hex SHA-256 digest via *expected_sha256*
+    or the ``OLLAMA_INSTALL_SCRIPT_SHA256`` environment variable. Otherwise,
+    install Ollama manually via your OS package manager or
+    https://ollama.com/download.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "ollama.com":
+        raise RuntimeError(f"Refusing to download Ollama installer from untrusted URL: {url}")
+
+    digest = (expected_sha256 or os.getenv("OLLAMA_INSTALL_SCRIPT_SHA256", "")).strip().lower()
+    if not _SHA256_HEX_RE.fullmatch(digest):
+        raise RuntimeError(
+            "Refusing to execute unverified remote Ollama install script. "
+            "Set OLLAMA_INSTALL_SCRIPT_SHA256 to the expected 64-hex SHA-256 digest "
+            "(download and inspect https://ollama.com/install.sh first), "
+            "or install Ollama manually from https://ollama.com/download."
+        )
+
+    import requests
+
+    with requests.get(url, timeout=timeout, allow_redirects=False, stream=True) as resp:
+        if 300 <= resp.status_code < 400:
+            raise RuntimeError(f"Refusing redirect ({resp.status_code}) while downloading Ollama install script")
         resp.raise_for_status()
-        # Execute the script via sh
+        buf = bytearray()
+        for chunk in resp.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > _MAX_INSTALL_SCRIPT_BYTES:
+                raise RuntimeError("Ollama install script exceeds maximum allowed size (1 MiB)")
+        raw = bytes(buf)
+
+    actual = hashlib.sha256(raw).hexdigest()
+    if not hmac.compare_digest(actual.encode("ascii"), digest.encode("ascii")):
+        raise RuntimeError(
+            f"Ollama install script SHA-256 mismatch: expected {digest}, got {actual}"
+        )
+    return raw.decode("utf-8")
+
+
+def _run(
+    cmd: list[str],
+    timeout: int = 300,
+    script_sha256: Optional[str] = None,
+) -> subprocess.CompletedProcess:
+    """Run a command with real-time output and capture error."""
+    # For remote install script, require SHA-256 verification before executing via sh.
+    if cmd == ["curl", "-fsSL", OLLAMA_INSTALL_SCRIPT_URL]:
+        logger.info("Downloading and verifying Ollama install script (SHA-256 required)...")
+        script_text = _download_verified_install_script(
+            OLLAMA_INSTALL_SCRIPT_URL,
+            expected_sha256=script_sha256,
+            timeout=min(timeout, 30),
+        )
         proc = subprocess.run(
             ["sh"],
-            input=resp.text,
+            input=script_text,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -236,7 +297,7 @@ User=ollama
 Group=ollama
 Restart=always
 RestartSec=3
-Environment="OLLAMA_HOST=0.0.0.0"
+Environment="OLLAMA_HOST=127.0.0.1:11434"
 Environment="OLLAMA_KEEP_ALIVE=-1"
 
 [Install]

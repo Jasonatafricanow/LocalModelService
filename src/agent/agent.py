@@ -10,13 +10,16 @@ from src.tools.registry import registry
 
 
 class Agent:
-    def __init__(self, cfg: dict | None = None):
+    def __init__(self, cfg: dict | None = None, *, enable_tools: bool | None = None):
         agent_cfg = get_agent_config(cfg)
         self.system_prompt = agent_cfg.get(
             "system_prompt", "你是一个智能助手。"
         )
         self.max_history = agent_cfg.get("max_history", 40)
-        self.enable_tools = agent_cfg.get("enable_tools", True)
+        if enable_tools is None:
+            self.enable_tools = bool(agent_cfg.get("enable_tools", False))
+        else:
+            self.enable_tools = bool(enable_tools)
 
         self.llm = get_llm(cfg)
         self._agent = None
@@ -28,7 +31,7 @@ class Agent:
 
         return create_react_agent(
             model=self.llm,
-            tools=tools or None,
+            tools=tools,
             prompt=self.system_prompt,
         )
 
@@ -78,10 +81,20 @@ class Agent:
 
 # 全局单例
 _agent: Agent | None = None
+_agents_by_tools: dict[bool, Agent] = {}
 
 
-def get_agent(cfg: dict | None = None) -> Agent:
+def get_agent(cfg: dict | None = None, *, enable_tools: bool | None = None) -> Agent:
     global _agent
-    if _agent is None:
-        _agent = Agent(cfg)
-    return _agent
+    if cfg is not None:
+        return Agent(cfg, enable_tools=enable_tools)
+    if enable_tools is None:
+        if _agent is None:
+            _agent = Agent()
+        return _agent
+    flag = bool(enable_tools)
+    cached = _agents_by_tools.get(flag)
+    if cached is None:
+        cached = Agent(enable_tools=flag)
+        _agents_by_tools[flag] = cached
+    return cached

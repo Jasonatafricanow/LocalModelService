@@ -95,14 +95,30 @@ def _get(endpoint_key: str, default_path: str, **fmt) -> Any:
         raise StoreAPIError(f"GET {url} failed: {e}") from e
 
 
+def _validate_path_segment(value: Any, field_name: str) -> str:
+    """Validate a single URL path segment, rejecting traversal and separator tokens."""
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid {field_name}: must be a string")
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 128:
+        raise ValueError(f"Invalid {field_name}: must be 1..128 characters")
+    if cleaned in (".", "..") or ".." in cleaned:
+        raise ValueError(f"Invalid {field_name}: path traversal segment not allowed")
+    if any(ch in cleaned for ch in ("/", "\\", "\x00", "?", "#")):
+        raise ValueError(f"Invalid {field_name}: forbidden path character")
+    return cleaned
+
+
 def fetch_stock(code: str) -> Any:
     """Raw JSON for one product's stock, looked up by product code/SKU."""
-    return _get("stock", "/stock/{code}", code=requests.utils.quote(str(code), safe=""))
+    safe_code = _validate_path_segment(code, "product_model")
+    return _get("stock", "/stock/{code}", code=requests.utils.quote(safe_code, safe=""))
 
 
 def fetch_order(order_id: str) -> Any:
     """Raw JSON for one order, looked up by order id."""
-    return _get("order", "/orders/{order_id}", order_id=requests.utils.quote(str(order_id), safe=""))
+    safe_id = _validate_path_segment(order_id, "order_id")
+    return _get("order", "/orders/{order_id}", order_id=requests.utils.quote(safe_id, safe=""))
 
 
 def fetch_products() -> Any:

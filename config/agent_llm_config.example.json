@@ -14,7 +14,7 @@
   "agent": {
     "system_prompt": "你是一个基于本地模型运行的智能助手。请用中文友好、专业地回答用户问题。",
     "max_history": 40,
-    "enable_tools": true
+    "enable_tools": false
   },
   "server": {
     "host": "127.0.0.1",

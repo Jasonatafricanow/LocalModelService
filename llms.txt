@@ -1,0 +1,64 @@
+# LocalModelService
+
+> Fail-closed, OpenAI-compatible FastAPI gateway (`openclaw-cs`) in front of local Ollama — enforcing loopback-first bearer auth, owner-partitioned sessions, and decoupled business/appliance adapters.
+
+Layer **L0 · Inference Plane** in the `Jasonatafricanow` 5-layer local-first personal AI stack. Runs standalone in front of a local Ollama instance (`python src/main.py` / `openclaw`) with optional unattended appliance USB tooling (`bootusb/`) and business adapters (`modules/whatsapp_cs/`).
+
+**Explicit Non-Goals:** Not a multi-tenant fleet scheduler, distributed inference orchestrator, or omnichannel SaaS. Local Ollama serving keeps model prompts on-host, which does **not** mean optional external business adapters (e.g., WhatsApp) remain offline.
+
+## Core Invariants & Surfaces
+
+- **Strict Ollama & Package Boundary (`src/core/` vs `modules/`)**: Only `src/core/` (`llm.py`, `config.py`) talks to Ollama. `modules/` may import `src/`; `src/` must never import `modules/`. Importing any module under `src/` or `modules/` must perform zero network, subprocess, or config-write I/O.
+- **Fail-Closed Loopback Bind & Split Bearer Auth (`src/main.py`, `cli.py`, `src/api/auth.py`)**: Default bind is `127.0.0.1`; any non-loopback bind without `OPENCLAW_API_KEY` refuses to start (`validate_bind_security`) across `src/main.py`, `cli.py`, and installer helpers. Every route except `GET /health` requires bearer auth; `/tools` and `/tools/{name}/invoke` require a separate `OPENCLAW_TOOLS_API_KEY`.
+- **Owner-Partitioned Sessions (`src/memory/manager.py`, `src/api/routes.py`)**: Chat history and `/sessions` operations are strictly partitioned by authenticated `owner_id`, never by a client-supplied session ID alone.
+- **OpenAI-Compatible & Native HTTP Surfaces (`src/api/routes.py`)**: `GET /health` (liveness without an inference call), `GET /models`, `POST /v1/chat/completions` (streaming/non-streaming), `POST /chat`, `POST /chat/stream` (SSE), `GET /sessions`, `DELETE /sessions/{id}`, `GET /tools`, and `POST /tools/{name}/invoke`.
+- **Model Sizing SSOT (`src/install/models.py`)**: `MODEL_SPECS` and `TIER_SPECS` (`ModelSpec`/`TierSpec`) are the single source of truth for parameter counts, RAM, disk, peak VRAM, and KV-cache calculations; never duplicate model tables.
+- **Installer-USB Appliance (`bootusb/`) & WhatsApp Adapter (`modules/whatsapp_cs/`) Scope**: `bootusb/` builds an unattended Ubuntu 24.04 Server ISO with per-machine random credentials (`init-credentials.sh`) and first-boot GPU/Ollama provisioning (wipes the target's largest disk; needs internet on first boot). `modules/whatsapp_cs/` binds order lookups to the caller's number and answers "not found" on unknown entities rather than fabricating data.
+
+## Reading Guide (Start Here by Question)
+
+- **Want the `src/` vs `modules/` dependency graph, HTTP auth contract, and past security pitfalls?** → Read [ARCHITECTURE.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/ARCHITECTURE.md)
+- **Want the P0 security-audit hardening record, HTTP surface catalog, and explicit non-claims?** → Read [docs/TECHNICAL_NOTES.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/docs/TECHNICAL_NOTES.md)
+- **Want coding invariants, zero import-time I/O rules, and Ruff baseline gates?** → Read [AGENTS.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/AGENTS.md)
+- **Want the unattended Ubuntu 24.04 USB appliance build and first-boot credential flow?** → Read [bootusb/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/bootusb/README.md)
+- **Want the optional WhatsApp customer-service adapter contract?** → Read [modules/whatsapp_cs/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/modules/whatsapp_cs/README.md)
+
+**Authority Order:** current source code (`src/`, `modules/`) → executable tests & `pyproject.toml` → [ARCHITECTURE.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/ARCHITECTURE.md) & [docs/TECHNICAL_NOTES.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/docs/TECHNICAL_NOTES.md) → historical notes (`DEVELOPMENT.md`).
+
+**Do-Not-Confuse / Trap Warnings:**
+- "Local model service" applies to Ollama inference, NOT external adapters under `modules/whatsapp_cs/` which communicate with configured external services.
+- `bootusb/build-iso.sh` builds a destructive unattended-install ISO (test in QEMU first); `bootusb/` scripts are validated in throwaway containers rather than full-ISO CI runs.
+- Never bypass `validate_bind_security` or duplicate `MODEL_SPECS`/`TIER_SPECS` outside `src/install/models.py`.
+
+## Quickstart & Verification
+
+```bash
+python -m pip install -e ".[test]"
+python scripts/check_ruff_baseline.py      # Ruff monotonic baseline (E, F, I, UP, B, BLE001, C901, SLF001)
+python -m pytest tests/ -v --timeout=30    # 192 offline security, auth, session & contract tests
+```
+
+Run locally (requires Python 3.10+ and a running local Ollama instance):
+
+```bash
+python -m pip install -e .
+cp config/agent_llm_config.example.json config/agent_llm_config.json
+python src/main.py                         # loopback 127.0.0.1 by default
+```
+
+## Documentation
+
+- [AGENTS.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/AGENTS.md): Ollama boundary, SSOT model tables, fail-closed auth, and static ratchets.
+- [ARCHITECTURE.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/ARCHITECTURE.md): One-page module dependency map, HTTP auth contracts, and known pitfalls.
+- [README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/README.md): Overview, quickstart, and bounded scope.
+- [docs/TECHNICAL_NOTES.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/docs/TECHNICAL_NOTES.md): Mermaid flow, P0 audit hardening record, HTTP surface table, and non-claims.
+- [bootusb/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/bootusb/README.md): Unattended Ubuntu 24.04 appliance ISO build and first-boot guide (Chinese).
+- [modules/whatsapp_cs/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/modules/whatsapp_cs/README.md): Optional WhatsApp customer-service adapter scope and setup.
+
+## Optional
+
+- [DEVELOPMENT.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/DEVELOPMENT.md): Evolution from initial prototype to hardened service boundary.
+- [deploy/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/deploy/README.md): VPS/Nginx deployment helper notes.
+- [modules/README.md](https://github.com/Jasonatafricanow/LocalModelService/blob/main/modules/README.md): Pluggable business module layout conventions.
+- [config/agent_llm_config.example.json](https://github.com/Jasonatafricanow/LocalModelService/blob/main/config/agent_llm_config.example.json): Example local LLM and service configuration.
+- [Portfolio Master Guide (Jasonatafricanow)](https://github.com/Jasonatafricanow/Jasonatafricanow/blob/main/llms.txt): Cross-repo reading map for all 20 repositories in the stack.

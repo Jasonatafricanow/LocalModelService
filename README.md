@@ -5,6 +5,8 @@
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.10-3776AB?logo=python&logoColor=white)
 ![Backend](https://img.shields.io/badge/backend-Ollama-555)
 
+[LLM Guide (llms.txt)](llms.txt)
+
 **A fail-closed, OpenAI-compatible FastAPI gateway in front of Ollama — giving your apps one stable, authenticated API with owner-isolated sessions instead of wiring business code directly to a local model process.**
 
 <p align="center">

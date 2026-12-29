@@ -71,6 +71,8 @@ def classify_intent(
     message: str,
     ollama_base_url: str = "http://localhost:11434",
     model: str = "qwen2.5:7b",
+    *,
+    timeout: float = 15.0,
 ) -> str:
     """Classify message intent using few-shot prompting via Ollama.
 
@@ -94,7 +96,7 @@ def classify_intent(
         resp = requests.post(
             f"{ollama_base_url}/api/chat",
             json=payload,
-            timeout=30,
+            timeout=timeout,
         )
         resp.raise_for_status()
         result = resp.json()

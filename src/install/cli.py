@@ -367,7 +367,7 @@ def step_download(models: list[str]) -> bool:
 
         # Check if already available
         available = ollama_mod.list_models()
-        if any(m["name"] == model_name for m in available):
+        if any(models_mod.model_names_match(model_name, str(m.get("name", ""))) for m in available):
             step_ok(f"{model_name} 已存在")
             continue
 
@@ -405,9 +405,9 @@ def step_configure(
     # Pick the chat model (first non-embedding, non-vision model) and the
     # vision model (first model tagged with "vl") from the selected set.
     embed_model = "nomic-embed-text"
-    non_embed = [m for m in models if m != embed_model]
-    vision_models = [m for m in non_embed if "vl" in m]
-    chat_candidates = [m for m in non_embed if "vl" not in m]
+    non_embed = [m for m in models if not models_mod.model_names_match(embed_model, m)]
+    vision_models = [m for m in non_embed if models_mod.is_vision_model(m)]
+    chat_candidates = [m for m in non_embed if not models_mod.is_vision_model(m)]
     chat_model = chat_candidates[0] if chat_candidates else (
         non_embed[0] if non_embed else "qwen2.5:7b"
     )

@@ -1,3 +1,5 @@
+from typing import Any, Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -7,19 +9,21 @@ class ChatRequest(BaseModel):
 
 
 class ChatCompletionMessage(BaseModel):
-    role: str = "user"
-    content: str
+    role: Literal["system", "user", "assistant", "developer", "tool"] = "user"
+    content: str | list[dict[str, Any]]
 
 
 class ChatCompletionRequest(BaseModel):
-    model: str = Field(default="qwen2.5", description="模型名称")
+    model: str | None = Field(default=None, description="模型名称（省略时使用默认模型）")
     messages: list[ChatCompletionMessage] = Field(
-        ..., description="消息列表"
+        ...,
+        min_length=1,
+        description="消息列表（至少包含 1 条消息，支持文本与多模态内容块）",
     )
     stream: bool = Field(default=False, description="是否流式输出")
-    temperature: float | None = None
-    max_tokens: int | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class ToolInvokeRequest(BaseModel):
-    arguments: dict = Field(default_factory=dict, description="工具参数")
+    arguments: dict[str, Any] = Field(default_factory=dict, description="工具参数")

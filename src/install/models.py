@@ -158,6 +158,42 @@ def get_recommendation_from_gpu(gpu_info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_VISION_MODEL_TOKENS = (
+    "vl",
+    "llava",
+    "bakllava",
+    "moondream",
+    "minicpm-v",
+    "pixtral",
+    "vision",
+)
+
+
+def canonical_model_tag(model_name: str) -> str:
+    stripped = model_name.strip()
+    if not stripped:
+        return ""
+    return stripped if ":" in stripped else f"{stripped}:latest"
+
+
+def model_names_match(requested: str, installed: str) -> bool:
+    if not requested.strip() or not installed.strip():
+        return False
+    return canonical_model_tag(requested) == canonical_model_tag(installed)
+
+
+def is_vision_model(model_name: str) -> bool:
+    """Return True when *model_name* is a multimodal vision model."""
+    lowered = model_name.strip().lower()
+    if not lowered:
+        return False
+    spec = _find_model_spec(lowered)
+    if spec is not None and "(vl)" in spec.params.lower():
+        return True
+    base = lowered.partition(":")[0]
+    return any(tok in base for tok in _VISION_MODEL_TOKENS)
+
+
 def _find_model_spec(model_name: str) -> ModelSpec | None:
     if not model_name:
         return None
@@ -256,6 +292,7 @@ def pull_model(
 
             if time.time() - start > timeout:
                 process.kill()
+                process.wait()
                 return {
                     "ok": False,
                     "name": model_name,
@@ -267,7 +304,7 @@ def pull_model(
 
         if process.returncode == 0:
             available = ollama_mod.list_models()
-            pulled = any(m["name"] == model_name for m in available)
+            pulled = any(model_names_match(model_name, str(m.get("name", ""))) for m in available)
             return {
                 "ok": pulled,
                 "name": model_name,

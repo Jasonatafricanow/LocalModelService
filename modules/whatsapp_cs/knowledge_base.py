@@ -12,7 +12,6 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import Optional
 
 import requests
 
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_KNOWLEDGE_DIR = os.path.join(_HERE, "knowledge")
-OLLAMA_BASE_URL = "http://localhost:11434"
+OLLAMA_BASE_URL = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 EMBED_MODEL = "nomic-embed-text"
 
 _documents: list[dict] = []          # {"id": str, "text": str, "source": str}
@@ -28,22 +27,34 @@ _embeddings: list[list[float]] = []  # parallel to _documents
 _embed_available: bool = False
 
 
-def load_knowledge(source_dir: str = DEFAULT_KNOWLEDGE_DIR) -> int:
-    """Load all knowledge documents from *source_dir*.
+def resolve_ollama_base_url(explicit: str | None = None) -> str:
+    if explicit and explicit.strip():
+        return explicit.strip().rstrip("/")
+    env_url = os.getenv("OLLAMA_HOST", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    try:
+        from src.core.config import get_llm_config
 
-    Supported file formats: ``.md``, ``.txt``, ``.json``.
+        cfg_url = str(get_llm_config().get("base_url") or "").strip()
+        if cfg_url:
+            return cfg_url.rstrip("/")
+    except (OSError, ValueError):
+        pass
+    return OLLAMA_BASE_URL.rstrip("/")
 
-    - **.md / .txt**: ``##`` headings delimit separate Q&A sections.
-      Files without headings are treated as a single document.
-    - **.json**: expects a list of ``{"question": …, "answer": …}``
-      objects.
 
-    Returns the number of documents loaded.
-    """
-    global _documents, _embeddings, _embed_available
+def load_knowledge(
+    source_dir: str = DEFAULT_KNOWLEDGE_DIR,
+    *,
+    ollama_base_url: str | None = None,
+) -> int:
+    """Load all knowledge documents from *source_dir*."""
+    global OLLAMA_BASE_URL, _documents, _embeddings, _embed_available
 
     _documents.clear()
     _embeddings.clear()
+    OLLAMA_BASE_URL = resolve_ollama_base_url(ollama_base_url)
 
     if not os.path.isdir(source_dir):
         logger.warning("Knowledge directory does not exist: %s", source_dir)
@@ -57,7 +68,8 @@ def load_knowledge(source_dir: str = DEFAULT_KNOWLEDGE_DIR) -> int:
     # Keep repository navigation and operational metadata out of RAG results.
     source_root = Path(source_dir).resolve()
     files = [
-        f for f in files
+        f
+        for f in files
         if not any(part.startswith(".") for part in Path(f).resolve().relative_to(source_root).parts)
         and not os.path.basename(f).lower().startswith("readme")
         and os.path.basename(f).lower() not in {"dev_log.md", "_index.md"}
@@ -66,7 +78,7 @@ def load_knowledge(source_dir: str = DEFAULT_KNOWLEDGE_DIR) -> int:
     docs: list[dict] = []
     for fp in files:
         try:
-            with open(fp, "r", encoding="utf-8") as f:
+            with open(fp, encoding="utf-8") as f:
                 content = f.read()
         except OSError as e:
             logger.warning("Could not read %s: %s", fp, e)
@@ -146,7 +158,7 @@ def _split_sections(content: str) -> list[tuple[str, str]]:
 
     for line in lines:
         if line.startswith("## "):
-            if current_heading or any(l.strip() for l in current_body):
+            if current_heading or any(item.strip() for item in current_body):
                 sections.append((
                     current_heading,
                     "\n".join(current_body).strip(),
@@ -156,7 +168,7 @@ def _split_sections(content: str) -> list[tuple[str, str]]:
         else:
             current_body.append(line)
 
-    if current_heading or any(l.strip() for l in current_body):
+    if current_heading or any(item.strip() for item in current_body):
         sections.append((
             current_heading,
             "\n".join(current_body).strip(),
@@ -178,12 +190,8 @@ def _check_embed_model() -> bool:
         return False
 
 
-def embed(text: str) -> Optional[list[float]]:
-    """Generate an embedding vector for *text* via Ollama ``/api/embed``.
-
-    Returns ``None`` if the embedding model is not available or the
-    request fails.
-    """
+def embed(text: str) -> list[float] | None:
+    """Generate an embedding vector for *text* via Ollama ``/api/embed``."""
     try:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/embed",
@@ -209,7 +217,7 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     if not a or not b:
         return 0.0
 
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(y * y for y in b))
 
@@ -220,8 +228,7 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def _keyword_score(query: str, text: str) -> int:
-    """Simple keyword-matching score used as fallback when embeddings
-    are unavailable."""
+    """Simple keyword-matching score used as fallback when embeddings are unavailable."""
     query_lower = query.lower()
     text_lower = text.lower()
     words = query_lower.split()
@@ -229,14 +236,7 @@ def _keyword_score(query: str, text: str) -> int:
 
 
 def search(query: str, top_k: int = 3) -> list[dict]:
-    """Search the knowledge base and return the *top_k* most relevant documents.
-
-    Uses cosine similarity over pre-computed embeddings when available;
-    falls back to keyword matching otherwise.
-
-    Each result dict has keys ``id``, ``text``, ``source``, ``score``.
-    Returns an empty list if no documents match.
-    """
+    """Search the knowledge base and return the *top_k* most relevant documents."""
     if not _documents:
         return []
 
@@ -276,11 +276,7 @@ def _keyword_search(query: str, top_k: int = 3) -> list[dict]:
 
 
 def retrieve(query: str, top_k: int = 3) -> str:
-    """Convenience method — search and return concatenated relevant passages.
-
-    Returns an empty string when no relevant documents are found so
-    callers can simply append the result to a prompt.
-    """
+    """Convenience method — search and return concatenated relevant passages."""
     results = search(query, top_k=top_k)
     if not results:
         return ""
@@ -290,6 +286,3 @@ def retrieve(query: str, top_k: int = 3) -> str:
         for r in results
     ]
     return "\n\n---\n\n".join(passages)
-
-
-

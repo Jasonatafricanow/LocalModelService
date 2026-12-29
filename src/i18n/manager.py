@@ -265,7 +265,8 @@ class LangManager:
 
         for lang in ("pt", "en", "es"):
             sig = self._signatures[lang]
-            for word in text_lower.split():
+            for raw_word in text_lower.split():
+                word = raw_word.strip(".,!?;:\"'()[]¿¡")
                 if word in sig:
                     scores[lang] += 3
             for phrase in sig:
